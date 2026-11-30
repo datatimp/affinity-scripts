@@ -12,7 +12,7 @@ Affinity's scripting is in beta, so a future Affinity update may need a script u
 |---|---|---|
 | [Block Shadow](#block-shadow) | A solid, flat block shadow (a "long shadow") for each selected object | 1.6.1 |
 | [Make Pill](#make-pill) | A rounded pill with set padding around its text, or refits selected pills | 1.0 |
-| [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots | 1.2 |
+| [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots | 1.3.1 |
 | [Sticker Outline](#sticker-outline) | One solid, round-cornered sticker or die-cut shape around your artwork | 1.2.1 |
 
 ## Install
@@ -182,6 +182,10 @@ was made with Affinity's warp tools, straight from the script's dots.
      solid black prints as a dark dot pattern. On, the dots grow until they merge, and full black
      prints solid. Use it when the darks should stay dark. This is the script's own option; Rosette
      doesn't have it.
+   - **Hybrid screening:** off by default. On, light areas fade out as fewer dots instead of ever
+     smaller ones, for a cleaner fade to nothing. Also the script's own option.
+   - **Drop-out size (%):** with hybrid screening on, the dot size where the dots stop shrinking
+     and start dropping out, as a percentage of the largest dot. 25 is the default.
    - **Dots as:** one compound shape (lightest, easiest to recolor) or separate dots in a group.
 3. Click **OK**. The dots are added above the object, named "Rosette halftone", in one undo step.
    The object itself is unchanged; hide or delete it if you only want the dots.
@@ -196,8 +200,13 @@ scale, up to about 4 million pixels, which keeps it fast. Then it runs Rosette's
 - a dot whose area grows with the ink, up to 0.47 of a cell so that dots never touch (unless
   **Dots can touch** is on).
 
-Transparent areas count as white paper, and the image's edge is extended rather than faded. So a
-shape's edge never gets a border of heavy dots, unlike Affinity's Live Halftone filter.
+With **Hybrid screening** on, a regular 4 × 4 pattern decides which light cells keep a dot.
+
+Partly transparent areas print lighter, as they would over white paper. Outside the object there
+are no dots, and near its edge the blur takes in the object's own ink only, not the bare paper
+around it. So a black shape stays black right to its edge, and the edge never gets a ring of
+heavy dots, unlike Affinity's Live Halftone filter. Dots along the edge can poke out past it by up
+to half a dot; clip the dots to the object if the edge must be exact.
 
 **Limits:**
 
@@ -258,7 +267,10 @@ that sat between them ends up outside the group. That's how Affinity's own Group
 affinity-scripts/
 ├── afscript/   scripts exported from Affinity, ready to import
 ├── src/        the same scripts as JavaScript source
-├── images/     images for this README
+├── images/     images for this README and the site
+│   └── tiles/  the site's four tile artworks, as SVG
+├── index.html  the GitHub Pages site
+├── .nojekyll   serves the site as plain files
 ├── LICENSE
 ├── README.md
 └── ROADMAP.md  planned changes and what they're waiting on

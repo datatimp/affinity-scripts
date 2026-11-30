@@ -1,7 +1,7 @@
 /*
 Rosette Halftone for Affinity: turns the selected object into a black halftone of true vector dots.
 
-Version 1.2
+Version 1.3.1
 Copyright (C) 2026 datatimp
 https://github.com/datatimp/affinity-scripts
 SPDX-License-Identifier: AGPL-3.0-or-later
@@ -12,12 +12,17 @@ separate dots), in one undo step. The object itself is left as it was.
 
 The dot math is Rosette's (src/rosette/halftone.py in https://github.com/datatimp/rosette-halftone):
 Gaussian pre-blur at half a cell, a rotated square grid centred on the art, bilinear sampling at
-each dot centre, gamma, and an area-proportional radius capped at 0.47 of a cell. Transparent
-areas count as white paper, so a shape's own edge never draws dots (Affinity's Live Halftone
-treats it as dark).
+each dot centre, gamma, and an area-proportional radius capped at 0.47 of a cell. Partly
+transparent art prints lighter, as it would over white paper. Outside the art there are no dots,
+and near its edge the blur takes in the art's own ink only, so a black shape stays black right to
+its edge (Affinity's Live Halftone treats the outside as dark and rings the shape with dots).
 
 "Dots can touch" is this script's own option, not Rosette's: the dots grow past touching, up to
 solid black at full ink, so dark areas print dark instead of stopping at about 69% coverage.
+
+"Hybrid screening" is this script's own option too: below a drop-out size the dots stop shrinking
+and drop out instead, in a 4 × 4 Bayer order, so light tones fade out as fewer dots rather than
+ever smaller ones.
 
 Written against Affinity's scripting API (beta, Affinity 3.3).
 */
@@ -26,7 +31,7 @@ Written against Affinity's scripting API (beta, Affinity 3.3).
 
 // The script version, shown in its dialog title. Keep it the same as the Version line at the top
 // and the script name in Affinity.
-const VERSION = "1.2";
+const VERSION = "1.3.1";
 
 // Maximum dot radius as a fraction of the cell, as in Rosette: below 0.5 so neighbouring dots
 // never touch, which keeps a compound shape of dots from merging into blobs.
@@ -59,6 +64,15 @@ function radiusForCoverage(coverage) {
     return (lo + hi) / 2;
 }
 
+// Hybrid screening's order for dropping dots: a 4 × 4 Bayer matrix, 16 steps from one dot in
+// every cell down to none. Its rows and columns follow the screen grid, so it turns with the angle.
+const BAYER_4 = [
+    0, 8, 2, 10,
+    12, 4, 14, 6,
+    3, 11, 1, 9,
+    15, 7, 13, 5,
+];
+
 // Ink below one 8-bit step counts as bare paper and gets no dot, even with a minimum dot size.
 const WHITE_CUTOFF = 1 / 255;
 
@@ -89,6 +103,16 @@ function densityFromPixels(data, w, h, format) {
         // the a * colour part.
         out[i] = Math.max(0, premultiplied ? a - luma : a * (1 - luma));
     }
+    return out;
+}
+
+// Where the art is, as Float32Array of w * h: 1 for every pixel with any opacity, 0 outside it.
+// Faint pixels count fully, so a gradient that fades to transparent stays inside right to its end.
+function maskFromPixels(data, w, h, format) {
+    const out = new Float32Array(w * h);
+    const step = format == "CMYKA8" ? 5 : 4;
+    for (let i = 0; i < w * h; ++i)
+        out[i] = data[i * step + step - 1] > 0 ? 1 : 0;
     return out;
 }
 
@@ -169,16 +193,26 @@ function sampleBilinear(arr, w, h, x, y) {
 // over the image's diagonal, centred on the image, keeping dots whose centre lies on the image.
 // `minRadius` is a fraction (0–1) of the largest dot, as Rosette's --min-radius. With `canTouch`,
 // dots grow past touching until full ink is solid black, each covering as much of its cell as the
-// ink calls for.
+// ink calls for. `dropOut` (0–1 of the largest dot, 0 for off) turns on hybrid screening: a dot
+// that would be smaller than that stays at that size, and BAYER_4 picks which cells keep one.
+// `mask` (from maskFromPixels, optional) marks where the art is: a dot centred outside it gets
+// none, and a dot near its edge is blurred from the ink inside it only, so the edge keeps its tone.
 function computeDots(density, w, h, opts) {
-    const { cellPx, angleDeg, gamma, minRadius, canTouch } = opts;
+    const { cellPx, angleDeg, gamma, minRadius, canTouch, dropOut = 0, mask } = opts;
     const factor = Math.max(1, Math.floor(cellPx / PIXELS_PER_CELL));
+    const sigma = cellPx / 2 / factor;
     const small = downsample(density, w, h, factor);
-    const blurred = gaussianBlur(small.data, small.w, small.h, cellPx / 2 / factor);
+    const blurred = gaussianBlur(small.data, small.w, small.h, sigma);
+    // Blurring the mask the same way gives the share of each blur that falls inside the art, and
+    // dividing by it leaves the ink inside only, not ink averaged with the bare paper around it.
+    const smallMask = mask ? downsample(mask, w, h, factor).data : null;
+    const blurredMask = mask ? gaussianBlur(smallMask, small.w, small.h, sigma) : null;
 
     const maxR = cellPx * (canTouch ? TOUCH_MAX_R_FACTOR : MAX_R_FACTOR);
     const rMin = Math.min(1, Math.max(0, minRadius)) * maxR;
     const minCoverage = cellCoverage(rMin / cellPx);
+    const rDrop = Math.min(1, Math.max(0, dropOut)) * maxR;
+    const dropCoverage = cellCoverage(rDrop / cellPx);
     const rad = angleDeg * Math.PI / 180;
     const cosA = Math.cos(rad), sinA = Math.sin(rad);
     const halfGrid = Math.hypot(w, h);
@@ -193,13 +227,28 @@ function computeDots(density, w, h, opts) {
             if (px < 0 || px > w || py < 0 || py > h)
                 continue;
             // Pixel centres sit at whole numbers in the downsampled image's own pixels.
-            const d = sampleBilinear(blurred, small.w, small.h, (px - factor / 2) / factor, (py - factor / 2) / factor);
+            const sx = (px - factor / 2) / factor, sy = (py - factor / 2) / factor;
+            let d = sampleBilinear(blurred, small.w, small.h, sx, sy);
+            if (mask) {
+                if (sampleBilinear(smallMask, small.w, small.h, sx, sy) < 0.5)
+                    continue;
+                d = Math.min(1, d / Math.max(1e-6, sampleBilinear(blurredMask, small.w, small.h, sx, sy)));
+            }
             if (d < WHITE_CUTOFF)
                 continue;
             const curved = gamma == 1 ? d : Math.pow(d, gamma);
-            const r = canTouch
+            let r = canTouch
                 ? cellPx * radiusForCoverage(curved * (1 - minCoverage) + minCoverage)
                 : Math.sqrt(Math.max(0, curved * (maxR * maxR - rMin * rMin) + rMin * rMin));
+            // Hybrid screening: below the drop-out size, the ink this cell needs, as a share of a
+            // drop-out dot, decides whether it gets one. Across each 4 × 4 block of cells the dots
+            // kept cover the same ink the smaller dots would have.
+            if (r < rDrop) {
+                const share = cellCoverage(r / cellPx) / dropCoverage;
+                if (share <= (BAYER_4[(row % 4) * 4 + (col % 4)] + 0.5) / 16)
+                    continue;
+                r = rDrop;
+            }
             if (r < 0.05)
                 continue;
             dots.push({ x: px, y: py, r });
@@ -209,8 +258,8 @@ function computeDots(density, w, h, opts) {
 }
 
 // Renders the object to RGBA8 pixels, as it appears with its fills and effects, without changing
-// the document. Returns {density, w, h, box}: the ink of every pixel and the document rectangle
-// the pixels cover.
+// the document. Returns {density, mask, w, h, box}: the ink of every pixel, where the art is, and
+// the document rectangle the pixels cover.
 function readPixels(node) {
     const { NodeRenderingEngine, NodeRenderingEngineOptions, RasterFormat } = require('/rasterobject.js');
     // The render covers the visible box, not the base box: text glyphs (swashes, slanted letters)
@@ -224,14 +273,14 @@ function readPixels(node) {
     const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
     const w = engine.width, h = engine.height;
     const data = new Uint8Array(engine.createCompatibleBuffer(true).buffer);
-    return { density: densityFromPixels(data, w, h, "RGBA8"), w, h, box };
+    return { density: densityFromPixels(data, w, h, "RGBA8"), mask: maskFromPixels(data, w, h, "RGBA8"), w, h, box };
 }
 
 const MAX_RENDER_PIXELS = 4e6;
 
-// The command that adds the dots for `settings` ({cell, angle, gamma, minDot, canTouch, separate},
-// cell in document units, minDot in percent) above the selection, named "Rosette halftone", as one
-// undo step. Null when there are no dots to draw.
+// The command that adds the dots for `settings` ({cell, angle, gamma, minDot, canTouch, dropOut,
+// separate}, cell in document units, minDot and dropOut in percent, dropOut 0 for off) above the
+// selection, named "Rosette halftone", as one undo step. Null when there are no dots to draw.
 function dotsCommand(source, settings) {
     const { BlendMode } = require('affinity:common');
     const { SVG11 } = require('/colours.js');
@@ -251,6 +300,8 @@ function dotsCommand(source, settings) {
         gamma: settings.gamma,
         minRadius: settings.minDot / 100,
         canTouch: settings.canTouch,
+        dropOut: settings.dropOut / 100,
+        mask: source.mask,
     });
     if (dots.length == 0)
         return null;
@@ -321,6 +372,9 @@ function main() {
     const minDot = tone.addUnitValueEditor("Minimum dot (%)", UnitType.Number, UnitType.Number, 0, 0, 100)
         .setPrecision(0).setShowPopupSlider(true);
     const canTouch = tone.addCheckBox("Dots can touch", false);
+    const hybrid = tone.addCheckBox("Hybrid screening", false);
+    const dropSize = tone.addUnitValueEditor("Drop-out size (%)", UnitType.Number, UnitType.Number, 25, 1, 100)
+        .setPrecision(0).setShowPopupSlider(true);
     const output = col.addGroup("Output");
     const shape = output.addButtonSet("Dots as", ["One compound shape", "Separate dots"], 0);
     dlg.initialWidth = 380;
@@ -328,7 +382,8 @@ function main() {
     const update = (preview) => {
         const cmd = dotsCommand(source, {
             cell: cell.value, angle: angle.value, gamma: gamma.value, minDot: minDot.value,
-            canTouch: canTouch.value, separate: shape.selectedIndex == 1,
+            canTouch: canTouch.value, dropOut: hybrid.value ? dropSize.value : 0,
+            separate: shape.selectedIndex == 1,
         });
         if (cmd)
             doc.executeCommand(cmd, preview);
