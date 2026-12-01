@@ -64,7 +64,6 @@ h1 {
   font-variation-settings: "opsz" 96;
   letter-spacing: -0.035em;
   margin: 0;
-  max-width: 13ch;
   text-wrap: balance;
 }
 .lede { font-size: clamp(17px, 1.6vw, 19px); color: var(--muted); max-width: 56ch; margin: 0; }
