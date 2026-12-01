@@ -11,8 +11,8 @@ Affinity's scripting is in beta, so a future Affinity update may need a script u
 | Script | What it does | Version |
 |---|---|---|
 | [Block Shadow](#block-shadow) | A solid, flat block shadow (a "long shadow") for each selected object | 1.6.1 |
-| [Make Pill](#make-pill) | A rounded pill with set padding around its text, or refits selected pills | 1.0 |
-| [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots | 1.3.1 |
+| [Make Pill](#make-pill) | A rounded pill with set padding around its text, wraps selected text, or refits selected pills | 1.1 |
+| [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots | 1.4.0 |
 | [Sticker Outline](#sticker-outline) | One solid, round-cornered sticker or die-cut shape around your artwork | 1.2.1 |
 
 ## Install
@@ -115,21 +115,26 @@ the same script also refits pills after you change their words, font or size.
 
 **To make a pill:**
 
-1. Select nothing, or select a piece of text whose font and size the pill should copy.
+1. Select nothing.
 2. Run **Make Pill**. The dialog previews the pill live on the canvas:
-   - **Text:** the pill's words. If you selected text, it starts with that text's words.
+   - **Text:** the pill's words.
    - **Left**, **Right**, **Top** and **Bottom:** the padding on each side, in pixels.
-3. Click **OK**. A group named "Pill" appears: a fully rounded rectangle with a 2 px black stroke
-   and no fill, and the text, centred, on top. With text selected, it goes just below that text;
-   otherwise it goes in the middle of the spread, in Affinity's default text style.
+3. Click **OK**. A group named "Pill" appears in the middle of the spread: a fully rounded
+   rectangle with a 2 px black stroke and no fill, and the text, centred, on top, in Affinity's
+   default text style.
 
 The rectangle is an ordinary shape, so you can change its corners, fill and stroke afterwards.
 
+**To turn text you already have into a pill:** select one or more pieces of text and run **Make
+Pill**. The dialog is the same without the Text box. Click **OK** and each text gets a pill shape
+behind it, grouped with it as "Pill". The text stays where it is, with its own font, size and fill.
+
 **To refit pills:** select one or more pills and run **Make Pill**. The dialog is the same without
 the Text box. Click **OK** and each pill's shape resizes around its text; the text doesn't move. A
-pill is a group of one shape and one piece of text, artistic or frame. A shape and a text selected
-on their own, ungrouped, count as one pill too. Anything else in the selection is left alone, and
-a message names what was skipped.
+pill is a group of one shape and one piece of text, artistic or frame, so your own shapes work
+too. A shape and a text selected on their own, ungrouped, count as one pill. You can select pills
+and loose text together. Anything else in the selection is left alone, and a message names what
+was skipped.
 
 **How a pill is fitted:**
 
@@ -151,9 +156,9 @@ its settings, so round ends stay round.
 **Limits:**
 
 - One line of text per pill.
-- Rotated or skewed pills are skipped.
+- Rotated or skewed pills and text are skipped.
 - Text typed into a shape itself is skipped, because Affinity places that text, not the script.
-  Select it and run **Make Pill** to make a new pill in the same font instead.
+  Select it on its own and run **Make Pill** to make a new pill in the same font, just below it.
 
 ## Rosette Halftone
 
@@ -170,10 +175,16 @@ Because the dots are real shapes, Affinity's vector tools keep working on them: 
 was made with Affinity's warp tools, straight from the script's dots.
 
 1. Select one object: a shape, a gradient, a placed image or a group. To halftone several objects
-   together, group them first.
+   together, group them first. Turn off the object's layer effects first unless you want them in
+   the dots: the script halftones the object as it shows on the canvas, so an inner shadow or glow
+   changes the tone, and with **Clip to object** off, a drop shadow gets dots of its own.
 2. Run **Rosette Halftone**. The dialog previews the dots live on the canvas:
    - **Cell size:** the distance between dot centers.
    - **Angle:** the screen angle; 45° is the usual angle for black.
+   - **Dot shape:** **Round** (Rosette's circles) or **Euclidean**, the checkerboard dot of manga
+     screentone. Euclidean dots grow from round to square, meet as a checkerboard at 50%, and past
+     that the white gaps close into round white dots that shrink away. The dark half mirrors the
+     light half, and full black prints solid. This is the script's own option.
    - **Gamma:** above 1 opens up the highlights (smaller dots in light areas); below 1 makes
      the dots heavier. 1.5 is Rosette's default.
    - **Minimum dot (%):** the smallest dot drawn in any inked area, as a percentage of the largest
@@ -181,14 +192,22 @@ was made with Affinity's warp tools, straight from the script's dots.
    - **Dots can touch:** off by default. Normally the largest dot covers about 69% of its cell, so
      solid black prints as a dark dot pattern. On, the dots grow until they merge, and full black
      prints solid. Use it when the darks should stay dark. This is the script's own option; Rosette
-     doesn't have it.
+     doesn't have it. Euclidean dots always meet, so it's grayed out for them.
    - **Hybrid screening:** off by default. On, light areas fade out as fewer dots instead of ever
      smaller ones, for a cleaner fade to nothing. Also the script's own option.
    - **Drop-out size (%):** with hybrid screening on, the dot size where the dots stop shrinking
      and start dropping out, as a percentage of the largest dot. 25 is the default.
    - **Dots as:** one compound shape (lightest, easiest to recolor) or separate dots in a group.
+   - **Clip to object:** on by default. The dots are cut along the object's outline, the way
+     screentone is cut along the drawn line, so the edge stays crisp. Off, the dots along the edge
+     can poke out past it. The clip follows the object's fill outline, and only ink inside it
+     counts, so a drop shadow or outer stroke can't lighten the dots along the edge. Turn it off
+     when a stroke or effect outside that outline should get dots too.
 3. Click **OK**. The dots are added above the object, named "Rosette halftone", in one undo step.
-   The object itself is unchanged; hide or delete it if you only want the dots.
+   With **Clip to object** on, "Rosette halftone" is an invisible copy of the object's outline,
+   with the dots inside it as "Halftone dots", and nothing is left selected: Affinity outlines
+   every dot of a selected object inside a clip, which would hide the result. The object itself
+   is unchanged; hide or delete it if you only want the dots.
 
 **How it works:** the script renders the object to pixels in memory, with its fills and effects as
 they show on the canvas, without changing the document. Very large art is rendered at a reduced
@@ -200,13 +219,24 @@ scale, up to about 4 million pixels, which keeps it fast. Then it runs Rosette's
 - a dot whose area grows with the ink, up to 0.47 of a cell so that dots never touch (unless
   **Dots can touch** is on).
 
+With **Euclidean** dots, each dot follows the classic Euclidean spot function, cos(πx) + cos(πy),
+drawn as four Bezier curves sized to the ink. Past 50% each cell is a solid square with a quarter
+of a white dot cut from each corner, and the squares join into one shape with no seams. Each white
+dot is sized from the ink at its own center, so its four quarters match and it stays round, even
+across a gradient.
+
 With **Hybrid screening** on, a regular 4 × 4 pattern decides which light cells keep a dot.
 
 Partly transparent areas print lighter, as they would over white paper. Outside the object there
 are no dots, and near its edge the blur takes in the object's own ink only, not the bare paper
 around it. So a black shape stays black right to its edge, and the edge never gets a ring of
-heavy dots, unlike Affinity's Live Halftone filter. Dots along the edge can poke out past it by up
-to half a dot; clip the dots to the object if the edge must be exact.
+heavy dots, unlike Affinity's Live Halftone filter. With **Clip to object** on, the object's extent
+comes from its outline rather than from the render, so anything the render shows outside the
+outline is left out, and cells that straddle the edge are drawn too and then cut along it, so the
+edge has no bare notches. A dot that would
+keep less than a quarter of itself is left out, so the edge has no thin slivers either; dots that
+join into a solid dark area all stay, so the dark parts keep a clean edge. With it off, dots
+along the edge can poke out past it by up to half a dot (half a cell with Euclidean dots).
 
 **Limits:**
 
@@ -268,8 +298,8 @@ affinity-scripts/
 ├── afscript/   scripts exported from Affinity, ready to import
 ├── src/        the same scripts as JavaScript source
 ├── images/     images for this README and the site
-│   └── tiles/  the site's four tile artworks, as SVG
 ├── index.html  the GitHub Pages site
+├── css/        the site's styles
 ├── .nojekyll   serves the site as plain files
 ├── LICENSE
 ├── README.md

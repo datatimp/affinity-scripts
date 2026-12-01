@@ -1,7 +1,7 @@
 /*
 Rosette Halftone for Affinity: turns the selected object into a black halftone of true vector dots.
 
-Version 1.3.1
+Version 1.4.0
 Copyright (C) 2026 datatimp
 https://github.com/datatimp/affinity-scripts
 SPDX-License-Identifier: AGPL-3.0-or-later
@@ -24,6 +24,14 @@ solid black at full ink, so dark areas print dark instead of stopping at about 6
 and drop out instead, in a 4 × 4 Bayer order, so light tones fade out as fewer dots rather than
 ever smaller ones.
 
+"Euclidean" dots are this script's own option too: the checkerboard dot of manga screentone. Black
+dots grow from round to a diamond, meet their neighbours as a checkerboard at 50%, and past that
+the white gaps close into round white dots that shrink away, so the dark half mirrors the light.
+
+"Clip to object" (on by default) puts the dots inside an invisible copy of the object's outline,
+so the dots along the edge are cut cleanly along it instead of poking out past it. Only ink inside
+the outline counts then, so a drop shadow or outer stroke can't change the dots along the edge.
+
 Written against Affinity's scripting API (beta, Affinity 3.3).
 */
 
@@ -31,7 +39,7 @@ Written against Affinity's scripting API (beta, Affinity 3.3).
 
 // The script version, shown in its dialog title. Keep it the same as the Version line at the top
 // and the script name in Affinity.
-const VERSION = "1.3.1";
+const VERSION = "1.4.0";
 
 // Maximum dot radius as a fraction of the cell, as in Rosette: below 0.5 so neighbouring dots
 // never touch, which keeps a compound shape of dots from merging into blobs.
@@ -64,6 +72,101 @@ function radiusForCoverage(coverage) {
     return (lo + hi) / 2;
 }
 
+// Euclidean dots are drawn in cell units: the cell runs from -1 to 1 along the screen grid, with
+// the dot at its centre. The spot function cos(πu) + cos(πv) = k traces the dot's edge, from
+// k = 2 (no dot) to k = 0 (the 50% dot: a diamond whose points touch the four neighbouring dots).
+// Each quarter of the edge is one cubic Bezier from (a, 0) to (0, a) with handles (a, h) and
+// (h, a), with h set so the curve passes through the spot function's own point on the diagonal:
+// a circle while the dot is small, a sharp diamond at 50%.
+function euclideanQuarter(k) {
+    const a = Math.acos(k - 1) / Math.PI;
+    const b = Math.acos(k / 2) / Math.PI;
+    return { a, h: Math.max(0, (8 * b - 4 * a) / 3) };
+}
+
+// The share of its cell a Euclidean dot covers: the area inside one quarter of its edge, since
+// that quarter of the dot sits in a quarter of the cell (1 × 1 in cell units).
+function euclideanCoverage({ a, h }) {
+    const steps = 64;
+    let area = 0, px = a, py = 0;
+    for (let i = 1; i <= steps; ++i) {
+        const t = i / steps, s = 1 - t;
+        const x = s * s * s * a + 3 * s * s * t * a + 3 * s * t * t * h;
+        const y = 3 * s * s * t * h + 3 * s * t * t * a + t * t * t * a;
+        area += px * y - x * py;
+        px = x;
+        py = y;
+    }
+    return area / 2;
+}
+
+// Quarters and their coverage for k from 2 down to 0, built on first use.
+const EUCLIDEAN_STEPS = 512;
+let euclideanTable = null;
+
+// The quarter ({a, h}) of the Euclidean dot that covers `coverage` (0–0.5) of its cell.
+function euclideanForCoverage(coverage) {
+    if (!euclideanTable) {
+        euclideanTable = [];
+        for (let i = 0; i <= EUCLIDEAN_STEPS; ++i) {
+            const q = euclideanQuarter(2 - 2 * i / EUCLIDEAN_STEPS);
+            euclideanTable.push({ a: q.a, h: q.h, coverage: euclideanCoverage(q) });
+        }
+    }
+    const c = Math.min(0.5, Math.max(0, coverage));
+    let lo = 0, hi = EUCLIDEAN_STEPS;
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (euclideanTable[mid].coverage < c)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    const p = euclideanTable[lo], q = euclideanTable[hi];
+    const t = q.coverage > p.coverage ? Math.min(1, Math.max(0, (c - p.coverage) / (q.coverage - p.coverage))) : 0;
+    return { a: p.a + t * (q.a - p.a), h: p.h + t * (q.h - p.h) };
+}
+
+// The outline of one Euclidean cell covering `coverage` (0–1) of it, as {start, segments} in cell
+// units, each segment {line: point} or {c1, c2, end}. Up to 50% it is the black dot. Past 50% it is
+// the whole cell with a quarter of a white dot bitten from each corner: the white dots sit where
+// four cells meet, and each is the black dot's shape for the ink left over, so neighbouring cells
+// at 50% meet in the same diamond from both sides. All outlines run the same way round.
+// `corners` is the ink at the corners (1, 1), (-1, 1), (-1, -1) and (1, -1), each sizing the
+// white dot centred there. The four cells around a white dot all read the same corner, so its
+// quarters match and it comes out whole, even where the tone changes from cell to cell.
+function euclideanOutline(coverage, corners = [coverage, coverage, coverage, coverage]) {
+    if (coverage <= 0.5) {
+        const { a, h } = euclideanForCoverage(coverage);
+        return {
+            start: [a, 0],
+            segments: [
+                { c1: [a, h], c2: [h, a], end: [0, a] },
+                { c1: [-h, a], c2: [-a, h], end: [-a, 0] },
+                { c1: [-a, -h], c2: [-h, -a], end: [0, -a] },
+                { c1: [h, -a], c2: [a, -h], end: [a, 0] },
+            ],
+        };
+    }
+    // A corner inked to 50% or less gets the largest white dot, the 50% diamond.
+    const [q1, q2, q3, q4] = corners.map((c) => euclideanForCoverage(1 - Math.max(0.5, c)));
+    const segments = [];
+    // A bite that has shrunk to nothing leaves the corner square.
+    const bite = (q, c1, c2, end) => {
+        if (q.a > 1e-6)
+            segments.push({ c1, c2, end });
+    };
+    segments.push({ line: [1, 1 - q1.a] });
+    bite(q1, [1 - q1.h, 1 - q1.a], [1 - q1.a, 1 - q1.h], [1 - q1.a, 1]);
+    segments.push({ line: [-1 + q2.a, 1] });
+    bite(q2, [-1 + q2.a, 1 - q2.h], [-1 + q2.h, 1 - q2.a], [-1, 1 - q2.a]);
+    segments.push({ line: [-1, -1 + q3.a] });
+    bite(q3, [-1 + q3.h, -1 + q3.a], [-1 + q3.a, -1 + q3.h], [-1 + q3.a, -1]);
+    segments.push({ line: [1 - q4.a, -1] });
+    bite(q4, [1 - q4.a, -1 + q4.h], [1 - q4.h, -1 + q4.a], [1, -1 + q4.a]);
+    return { start: [1, -1 + q4.a], segments };
+}
+
 // Hybrid screening's order for dropping dots: a 4 × 4 Bayer matrix, 16 steps from one dot in
 // every cell down to none. Its rows and columns follow the screen grid, so it turns with the angle.
 const BAYER_4 = [
@@ -72,6 +175,10 @@ const BAYER_4 = [
     3, 11, 1, 9,
     15, 7, 13, 5,
 ];
+
+// With clipping, a dot on the edge with less than this share of it on the art is dropped: the
+// clip would leave only a thin sliver of it, which looks harsh.
+const MIN_VISIBLE_SHARE = 0.25;
 
 // Ink below one 8-bit step counts as bare paper and gets no dot, even with a minimum dot size.
 const WHITE_CUTOFF = 1 / 255;
@@ -113,6 +220,39 @@ function maskFromPixels(data, w, h, format) {
     const step = format == "CMYKA8" ? 5 : 4;
     for (let i = 0; i < w * h; ++i)
         out[i] = data[i * step + step - 1] > 0 ? 1 : 0;
+    return out;
+}
+
+// How much of each pixel the art covers, as Float32Array of w * h (0–1), for finding its edge to
+// a fraction of a pixel: an edge pixel's opacity is the share of it inside the outline. Opacity is
+// read against the most opaque pixel within two pixels, so art that is partly transparent all
+// over still counts as covering its pixels fully, and only the edge's own fall-off counts.
+function edgeFromPixels(data, w, h, format) {
+    const step = format == "CMYKA8" ? 5 : 4;
+    const max = format == "RGBA16" ? 65535 : 255;
+    const alpha = new Float32Array(w * h);
+    for (let i = 0; i < w * h; ++i)
+        alpha[i] = data[i * step + step - 1] / max;
+    // Largest opacity within two pixels, across then down.
+    const R = 2;
+    const across = new Float32Array(w * h), near = new Float32Array(w * h);
+    for (let y = 0; y < h; ++y)
+        for (let x = 0; x < w; ++x) {
+            let m = 0;
+            for (let k = Math.max(0, x - R); k <= Math.min(w - 1, x + R); ++k)
+                m = Math.max(m, alpha[y * w + k]);
+            across[y * w + x] = m;
+        }
+    for (let y = 0; y < h; ++y)
+        for (let x = 0; x < w; ++x) {
+            let m = 0;
+            for (let k = Math.max(0, y - R); k <= Math.min(h - 1, y + R); ++k)
+                m = Math.max(m, across[k * w + x]);
+            near[y * w + x] = m;
+        }
+    const out = new Float32Array(w * h);
+    for (let i = 0; i < w * h; ++i)
+        out[i] = near[i] > 0 ? alpha[i] / near[i] : 0;
     return out;
 }
 
@@ -197,8 +337,16 @@ function sampleBilinear(arr, w, h, x, y) {
 // that would be smaller than that stays at that size, and BAYER_4 picks which cells keep one.
 // `mask` (from maskFromPixels, optional) marks where the art is: a dot centred outside it gets
 // none, and a dot near its edge is blurred from the ink inside it only, so the edge keeps its tone.
+// With `euclidean`, dots are {x, y, c, corners} instead, c the share of the cell to ink and corners
+// (past 50% only) the ink at its four corners (see euclideanOutline), and `canTouch` is ignored:
+// the minimum and drop-out sizes are then a share of the 50% dot's width.
+// With `reachEdges` (for dots that will be clipped to the art), a cell centred just outside the
+// art still gets a dot when any of it lies on the art, inked from the art beside it, so the clip
+// leaves no bare notches along the edge, and a separate dot with less than MIN_VISIBLE_SHARE of it
+// on the art is dropped, so the clip leaves no slivers. `edge` (from edgeFromPixels, optional)
+// measures that share against the art's edge to a fraction of a pixel.
 function computeDots(density, w, h, opts) {
-    const { cellPx, angleDeg, gamma, minRadius, canTouch, dropOut = 0, mask } = opts;
+    const { cellPx, angleDeg, gamma, minRadius, canTouch, dropOut = 0, mask, edge = null, euclidean = false, reachEdges = false } = opts;
     const factor = Math.max(1, Math.floor(cellPx / PIXELS_PER_CELL));
     const sigma = cellPx / 2 / factor;
     const small = downsample(density, w, h, factor);
@@ -213,10 +361,80 @@ function computeDots(density, w, h, opts) {
     const minCoverage = cellCoverage(rMin / cellPx);
     const rDrop = Math.min(1, Math.max(0, dropOut)) * maxR;
     const dropCoverage = cellCoverage(rDrop / cellPx);
+    // A Euclidean dot's coverage goes with the square of its width, and the 50% dot covers half.
+    const eMinCoverage = 0.5 * Math.min(1, Math.max(0, minRadius)) ** 2;
+    const eDropCoverage = 0.5 * Math.min(1, Math.max(0, dropOut)) ** 2;
     const rad = angleDeg * Math.PI / 180;
     const cosA = Math.cos(rad), sinA = Math.sin(rad);
     const halfGrid = Math.hypot(w, h);
     const count = Math.ceil(2 * halfGrid / cellPx) + 2;
+    // True when the point (u, v) of the cell centred at (px, py), in cell units along the grid
+    // (the cell runs from -1 to 1), lies on the art.
+    const half = cellPx / 2;
+    const onArt = (px, py, u, v) => {
+        const x = Math.round(px + (u * cosA - v * sinA) * half);
+        const y = Math.round(py + (u * sinA + v * cosA) * half);
+        return x >= 0 && x < w && y >= 0 && y < h && mask[y * w + x] > 0;
+    };
+    // True when the cell centred at (px, py) reaches the art at a corner or edge midpoint.
+    const CELL_PROBES = [[1, 1], [-1, 1], [-1, -1], [1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]];
+    const cellReachesArt = (px, py) => CELL_PROBES.some(([u, v]) => onArt(px, py, u, v));
+    // As onArt, but placing the art's edge where its pixels are half covered, read between pixels,
+    // so it lies within a fraction of a pixel of the outline the clip follows. onArt counts any
+    // partly covered pixel, which puts the edge up to a pixel further out: generous for finding
+    // cells to draw, but a large error on a dot only a few pixels wide. Falls back to onArt
+    // without `edge`.
+    const insideOutline = edge
+        ? (px, py, u, v) => {
+            const x = px + (u * cosA - v * sinA) * half;
+            const y = py + (u * sinA + v * cosA) * half;
+            // Pixel i covers i to i + 1, so its centre is at i + 0.5.
+            return x >= 0 && x <= w && y >= 0 && y <= h && sampleBilinear(edge, w, h, x - 0.5, y - 0.5) >= 0.5;
+        }
+        : onArt;
+    // The share (0–1) of a dot that lands on the art. `extent` is how far the dot reaches from its
+    // centre and `inDot(u, v)` says whether a point is in it, both in cell units. A dot well inside
+    // the art is all on it; one on the edge is checked at a grid of points over it.
+    const visibleShare = (px, py, extent, inDot) => {
+        if (insideOutline(px, py, 0, 0) && CELL_PROBES.every(([u, v]) => insideOutline(px, py, u * extent, v * extent)))
+            return 1;
+        const n = 8;
+        let inside = 0, total = 0;
+        for (let i = 0; i < n; ++i)
+            for (let j = 0; j < n; ++j) {
+                const u = extent * ((2 * i + 1) / n - 1), v = extent * ((2 * j + 1) / n - 1);
+                if (!inDot(u, v))
+                    continue;
+                ++total;
+                if (insideOutline(px, py, u, v))
+                    ++inside;
+            }
+        return total > 0 ? inside / total : 1;
+    };
+    // A point of the art, or one just outside it when reaching edges, whose ink can be read.
+    const readable = (sx, sy) => sampleBilinear(smallMask, small.w, small.h, sx, sy) >= 0.5
+        || (reachEdges && sampleBilinear(blurredMask, small.w, small.h, sx, sy) > 1e-3);
+    // The Euclidean ink (0–1) at grid corner (i, j), where four cells meet, or null outside the
+    // art. Each corner is read once and shared by its four cells.
+    const cornerCache = new Map();
+    const cornerInk = (i, j) => {
+        const key = i * (count + 1) + j;
+        if (cornerCache.has(key))
+            return cornerCache.get(key);
+        const gx = -halfGrid + j * cellPx, gy = -halfGrid + i * cellPx;
+        const px = w / 2 + gx * cosA - gy * sinA, py = h / 2 + gx * sinA + gy * cosA;
+        const sx = (px - factor / 2) / factor, sy = (py - factor / 2) / factor;
+        let ink = null;
+        if (!mask || readable(sx, sy)) {
+            let d = sampleBilinear(blurred, small.w, small.h, sx, sy);
+            if (mask)
+                d = Math.min(1, d / Math.max(1e-6, sampleBilinear(blurredMask, small.w, small.h, sx, sy)));
+            const curved = gamma == 1 ? d : Math.pow(Math.max(0, d), gamma);
+            ink = Math.min(1, curved * (1 - eMinCoverage) + eMinCoverage);
+        }
+        cornerCache.set(key, ink);
+        return ink;
+    };
     const dots = [];
     for (let row = 0; row < count; ++row) {
         const gy = -halfGrid + row * cellPx + cellPx * 0.5;
@@ -224,19 +442,48 @@ function computeDots(density, w, h, opts) {
             const gx = -halfGrid + col * cellPx + cellPx * 0.5;
             const px = w / 2 + gx * cosA - gy * sinA;
             const py = h / 2 + gx * sinA + gy * cosA;
-            if (px < 0 || px > w || py < 0 || py > h)
+            // The render's edge is the art's edge, so reaching edges takes in cells just past it.
+            const margin = reachEdges ? half * Math.SQRT2 : 0;
+            if (px < -margin || px > w + margin || py < -margin || py > h + margin)
                 continue;
             // Pixel centres sit at whole numbers in the downsampled image's own pixels.
             const sx = (px - factor / 2) / factor, sy = (py - factor / 2) / factor;
             let d = sampleBilinear(blurred, small.w, small.h, sx, sy);
             if (mask) {
-                if (sampleBilinear(smallMask, small.w, small.h, sx, sy) < 0.5)
+                if (sampleBilinear(smallMask, small.w, small.h, sx, sy) < 0.5
+                    && !(reachEdges && readable(sx, sy) && cellReachesArt(px, py)))
                     continue;
                 d = Math.min(1, d / Math.max(1e-6, sampleBilinear(blurredMask, small.w, small.h, sx, sy)));
             }
             if (d < WHITE_CUTOFF)
                 continue;
             const curved = gamma == 1 ? d : Math.pow(d, gamma);
+            if (euclidean) {
+                let c = curved * (1 - eMinCoverage) + eMinCoverage;
+                if (c < eDropCoverage) {
+                    if (c / eDropCoverage <= (BAYER_4[(row % 4) * 4 + (col % 4)] + 0.5) / 16)
+                        continue;
+                    c = eDropCoverage;
+                }
+                // About as small as the smallest round dot kept below.
+                if (c * cellPx * cellPx < 0.008)
+                    continue;
+                c = Math.min(1, c);
+                // A sliver of a dot left by the clip is dropped. Past 50% the cells join into one
+                // solid area, and dropping one would cut a notch into it, so those all stay.
+                if (reachEdges && c <= 0.5) {
+                    const { a } = euclideanForCoverage(c);
+                    const k = Math.cos(Math.PI * a) + 1;
+                    if (visibleShare(px, py, a, (u, v) => Math.cos(Math.PI * u) + Math.cos(Math.PI * v) >= k) < MIN_VISIBLE_SHARE)
+                        continue;
+                }
+                // Past 50% the white dots at the cell's corners are sized from the ink there.
+                const corners = c > 0.5
+                    ? [[1, 1], [0, 1], [0, 0], [1, 0]].map(([dj, di]) => cornerInk(row + di, col + dj) ?? c)
+                    : null;
+                dots.push({ x: px, y: py, c, corners });
+                continue;
+            }
             let r = canTouch
                 ? cellPx * radiusForCoverage(curved * (1 - minCoverage) + minCoverage)
                 : Math.sqrt(Math.max(0, curved * (maxR * maxR - rMin * rMin) + rMin * rMin));
@@ -251,6 +498,13 @@ function computeDots(density, w, h, opts) {
             }
             if (r < 0.05)
                 continue;
+            // A sliver of a dot left by the clip is dropped, unless the dot reaches its neighbours
+            // and is part of a solid area, where dropping it would cut a notch.
+            if (reachEdges && r <= half) {
+                const e = r / half;
+                if (visibleShare(px, py, e, (u, v) => u * u + v * v <= e * e) < MIN_VISIBLE_SHARE)
+                    continue;
+            }
             dots.push({ x: px, y: py, r });
         }
     }
@@ -273,20 +527,170 @@ function readPixels(node) {
     const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
     const w = engine.width, h = engine.height;
     const data = new Uint8Array(engine.createCompatibleBuffer(true).buffer);
-    return { density: densityFromPixels(data, w, h, "RGBA8"), mask: maskFromPixels(data, w, h, "RGBA8"), w, h, box };
+    return {
+        density: densityFromPixels(data, w, h, "RGBA8"),
+        mask: maskFromPixels(data, w, h, "RGBA8"),
+        edge: edgeFromPixels(data, w, h, "RGBA8"),
+        w, h, box,
+    };
 }
 
 const MAX_RENDER_PIXELS = 4e6;
 
+// The object's outline in spread coordinates, to clip the dots to: a shape's or text's own curves,
+// the curves of everything in a group, or the frame of a placed image. Returns {poly, winding},
+// winding the fill rule the outline needs, or null when there is no outline to read.
+function readOutline(node) {
+    const { PolyCurve, WindingOrder } = require('/geometry.js');
+    try {
+        const poly = PolyCurve.create();
+        const add = (n) => {
+            const ppc = n.curvesInterface?.polyPolyCurves;
+            if (ppc && ppc.polyCurveCount > 0) {
+                for (let i = 0; i < ppc.polyCurveCount; ++i) {
+                    const part = ppc.getTransformedPolyCurve(i);
+                    part.transform(n.baseToSpreadTransform);
+                    for (const curve of part)
+                        poly.addCurve(curve);
+                }
+                return;
+            }
+            const children = n.children ? [...n.children] : [];
+            if (children.length > 0) {
+                for (const child of children)
+                    add(child);
+                return;
+            }
+            const { CurveBuilder } = require('/geometry.js');
+            const b = n.baseBox, xf = n.baseToSpreadTransform;
+            const corner = (x, y) => xf.applyToPoint({ x, y });
+            poly.addCurve(CurveBuilder.create()
+                .begin(corner(b.x, b.y))
+                .lineTo(corner(b.x + b.width, b.y))
+                .lineTo(corner(b.x + b.width, b.y + b.height))
+                .lineTo(corner(b.x, b.y + b.height))
+                .close().createCurve());
+        };
+        add(node);
+        if (poly.curveCount == 0)
+            return null;
+        // One shape keeps its own fill rule, so its holes stay holes. The parts of a group join
+        // where they overlap, as they print.
+        const winding = node.curvesInterface?.polyPolyCurves?.polyCurveCount > 0
+            ? node.curvesInterface.windingOrder
+            : WindingOrder.NonZero;
+        return { poly, winding };
+    }
+    catch (err) {
+        return null;
+    }
+}
+
+// How much of each pixel of a render of `box` at w × h pixels lies inside `outline` ({poly,
+// winding} from readOutline), as Float32Array of w * h (0–1): the art as its outline draws it,
+// without the shadows, glows or outer strokes a render also shows. Each pixel row is scanned at
+// four heights, and each run inside the outline is shared out over the pixels it crosses.
+function coverageFromOutline(outline, box, w, h) {
+    const { Polygon, WindingOrder } = require('/geometry.js');
+    const sx = w / box.width, sy = h / box.height;
+    const nonZero = (outline.winding?.value ?? outline.winding) == (WindingOrder.NonZero?.value ?? WindingOrder.NonZero);
+    // The outline as straight edges in pixels, each listed under every row it crosses.
+    const rows = Array.from({ length: h }, () => []);
+    const tolerance = 0.2 / Math.max(sx, sy);
+    for (const curve of outline.poly) {
+        const pg = new Polygon(curve.generatePolygon(tolerance));
+        const n = pg.pointCount;
+        if (n < 2)
+            continue;
+        let p = pg.getPoint(n - 1);
+        let px = (p.x - box.x) * sx, py = (p.y - box.y) * sy;
+        for (let i = 0; i < n; ++i) {
+            const q = pg.getPoint(i);
+            const qx = (q.x - box.x) * sx, qy = (q.y - box.y) * sy;
+            if (py != qy) {
+                const e = { x0: px, y0: py, x1: qx, y1: qy, dir: qy > py ? 1 : -1 };
+                const r0 = Math.max(0, Math.floor(Math.min(py, qy))), r1 = Math.min(h - 1, Math.floor(Math.max(py, qy)));
+                for (let r = r0; r <= r1; ++r)
+                    rows[r].push(e);
+            }
+            px = qx;
+            py = qy;
+        }
+    }
+    const S = 4;
+    const out = new Float32Array(w * h);
+    for (let r = 0; r < h; ++r) {
+        const edges = rows[r];
+        if (edges.length == 0)
+            continue;
+        for (let k = 0; k < S; ++k) {
+            const y = r + (k + 0.5) / S;
+            const hits = [];
+            for (const e of edges)
+                if ((e.y0 <= y) != (e.y1 <= y))
+                    hits.push({ x: e.x0 + (y - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0), dir: e.dir });
+            hits.sort((a, b) => a.x - b.x);
+            let wind = 0, start = 0;
+            for (const hit of hits) {
+                const wasInside = nonZero ? wind != 0 : (wind & 1) == 1;
+                wind += hit.dir;
+                const isInside = nonZero ? wind != 0 : (wind & 1) == 1;
+                if (!wasInside && isInside)
+                    start = hit.x;
+                else if (wasInside && !isInside) {
+                    const a = Math.max(0, start), b = Math.min(w, hit.x);
+                    if (b <= a)
+                        continue;
+                    const ia = Math.floor(a), ib = Math.floor(b), row = r * w;
+                    if (ia == ib)
+                        out[row + ia] += (b - a) / S;
+                    else {
+                        out[row + ia] += (ia + 1 - a) / S;
+                        for (let i = ia + 1; i < ib; ++i)
+                            out[row + i] += 1 / S;
+                        if (ib < w)
+                            out[row + ib] += (b - ib) / S;
+                    }
+                }
+            }
+        }
+    }
+    for (let i = 0; i < w * h; ++i)
+        out[i] = Math.min(1, out[i]);
+    return out;
+}
+
+// The render's ink, art map and edge as the outline draws them, for clipped dots: ink outside the
+// outline (a drop shadow, a glow, an outer stroke) is left out, so it can't lighten or darken the
+// dots along the edge the clip cuts. Null when the outline can't be read.
+function clippedArt(source) {
+    try {
+        const coverage = coverageFromOutline(source.outline, source.box, source.w, source.h);
+        const n = source.w * source.h;
+        const density = new Float32Array(n), mask = new Float32Array(n);
+        for (let i = 0; i < n; ++i) {
+            mask[i] = coverage[i] > 0 ? 1 : 0;
+            density[i] = coverage[i] > 0 ? source.density[i] : 0;
+        }
+        return { density, mask, edge: coverage };
+    }
+    catch (err) {
+        return null;
+    }
+}
+
 // The command that adds the dots for `settings` ({cell, angle, gamma, minDot, canTouch, dropOut,
-// separate}, cell in document units, minDot and dropOut in percent, dropOut 0 for off) above the
-// selection, named "Rosette halftone", as one undo step. Null when there are no dots to draw.
+// euclidean, clip, separate}, cell in document units, minDot and dropOut in percent, dropOut 0 for
+// off) above the selection, named "Rosette halftone", as one undo step. With `clip` and an outline
+// in `source.outline`, "Rosette halftone" is the clipping outline, with the dots inside it. Null
+// when there are no dots to draw.
 function dotsCommand(source, settings) {
     const { BlendMode } = require('affinity:common');
     const { SVG11 } = require('/colours.js');
+    const { InsertionMode } = require('affinity:commands');
     const { AddChildNodesCommandBuilder, CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { FillDescriptor } = require('/fills.js');
-    const { Curve, PolyCurve, Rectangle, WindingOrder } = require('/geometry.js');
+    const { Curve, CurveBuilder, PolyCurve, Rectangle, WindingOrder } = require('/geometry.js');
     const { LineStyleDescriptor } = require('/linestyle.js');
     const { PolyCurveNodeDefinition } = require('/nodes.js');
 
@@ -294,14 +698,21 @@ function dotsCommand(source, settings) {
     // Across and down separately: the render rounds each side up to whole pixels.
     const pxPerUnitX = source.w / box.width, pxPerUnitY = source.h / box.height;
     const pxPerUnit = (pxPerUnitX + pxPerUnitY) / 2;
-    const dots = computeDots(source.density, source.w, source.h, {
-        cellPx: settings.cell * pxPerUnit,
+    const cellPx = settings.cell * pxPerUnit;
+    // Clipped dots read the art as its outline draws it (source.clipped, from clippedArt).
+    const clipping = settings.clip && source.outline != null;
+    const art = clipping && source.clipped ? source.clipped : source;
+    const dots = computeDots(art.density, source.w, source.h, {
+        cellPx,
         angleDeg: settings.angle,
         gamma: settings.gamma,
         minRadius: settings.minDot / 100,
         canTouch: settings.canTouch,
         dropOut: settings.dropOut / 100,
-        mask: source.mask,
+        mask: art.mask,
+        edge: art.edge,
+        euclidean: settings.euclidean,
+        reachEdges: clipping,
     });
     if (dots.length == 0)
         return null;
@@ -314,17 +725,53 @@ function dotsCommand(source, settings) {
         const x = box.x + d.x / pxPerUnitX, y = box.y + d.y / pxPerUnitY, r = d.r / pxPerUnit;
         return Curve.createEllipse(new Rectangle(x - r, y - r, 2 * r, 2 * r));
     };
+    // A Euclidean cell's outline, from cell units along the turned screen grid to the document.
+    const rad = settings.angle * Math.PI / 180;
+    const cosA = Math.cos(rad), sinA = Math.sin(rad), half = cellPx / 2;
+    const euclidean = (d) => {
+        const at = ([u, v]) => ({
+            x: box.x + (d.x + (u * cosA - v * sinA) * half) / pxPerUnitX,
+            y: box.y + (d.y + (u * sinA + v * cosA) * half) / pxPerUnitY,
+        });
+        const outline = euclideanOutline(d.c, d.corners ?? undefined);
+        const curve = CurveBuilder.create().begin(at(outline.start));
+        for (const s of outline.segments) {
+            if (s.line)
+                curve.lineTo(at(s.line));
+            else
+                curve.addBezier(at(s.c1), at(s.c2), at(s.end));
+        }
+        return curve.close().createCurve();
+    };
+    const shape = settings.euclidean ? euclidean : ellipse;
+    const command = CompoundCommandBuilder.create();
+    // Clipping: an invisible copy of the object's outline goes in first, selected, and the dots go
+    // inside it, which clips them to it. Dots on the edge are cut along the outline, as screentone
+    // is cut along the drawn line, instead of poking out past it.
+    const clip = settings.clip ? source.outline : null;
+    const name = clip ? "Halftone dots" : "Rosette halftone";
+    if (clip) {
+        const def = PolyCurveNodeDefinition.create(clip.poly.clone(), none, none, noLine, none);
+        def.userDescription = "Rosette halftone";
+        const clipBuilder = AddChildNodesCommandBuilder.create();
+        clipBuilder.addNode(def);
+        command.addCommand(clipBuilder.createCommand(true));
+        command.addCommand(DocumentCommand.createSetWindingMode(null, clip.winding));
+    }
     const builder = AddChildNodesCommandBuilder.create();
+    if (clip)
+        builder.setInsertionMode(InsertionMode.Inside_AtBack);
     if (!settings.separate) {
         const poly = PolyCurve.create();
         for (const d of dots)
-            poly.addCurve(ellipse(d));
+            poly.addCurve(shape(d));
         const def = PolyCurveNodeDefinition.create(poly, ink, none, noLine, none);
-        def.userDescription = "Rosette halftone";
+        def.userDescription = name;
         builder.addNode(def);
         // Affinity fills a compound shape odd-even by default, which cuts a hole wherever two dots
-        // overlap. Non-zero fills the overlaps, so dots that touch merge into solid ink.
-        return CompoundCommandBuilder.create()
+        // overlap. Non-zero fills the overlaps, so dots that touch merge into solid ink, and
+        // Euclidean cells that meet edge to edge fill as one, with no seam between them.
+        return command
             .addCommand(builder.createCommand(true))
             .addCommand(DocumentCommand.createSetWindingMode(null, WindingOrder.NonZero))
             .createCommand();
@@ -332,19 +779,21 @@ function dotsCommand(source, settings) {
     // Separate dots: add them selected, then group the selection and name the group.
     for (const d of dots) {
         const poly = PolyCurve.create();
-        poly.addCurve(ellipse(d));
+        poly.addCurve(shape(d));
         builder.addNode(PolyCurveNodeDefinition.create(poly, ink, none, noLine, none));
     }
-    return CompoundCommandBuilder.create()
+    return command
         .addCommand(builder.createCommand(true))
         .addCommand(DocumentCommand.createGroupNodes(null))
-        .addCommand(DocumentCommand.createSetDescription(null, "Rosette halftone"))
+        .addCommand(DocumentCommand.createSetDescription(null, name))
         .createCommand();
 }
 
 function main() {
+    const { CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { Dialog, DialogResult } = require('/dialog.js');
     const { Document } = require('/document.js');
+    const { Selection } = require('/selections.js');
     const { UnitType } = require('/units.js');
 
     const doc = Document.current;
@@ -358,6 +807,8 @@ function main() {
         return;
     }
     const source = readPixels(nodes[0]);
+    source.outline = readOutline(nodes[0]);
+    source.clipped = source.outline ? clippedArt(source) : null;
 
     const dlg = Dialog.create(`Rosette Halftone v${VERSION}`);
     const col = dlg.addColumn();
@@ -366,6 +817,7 @@ function main() {
         .setNoMaxValue();
     const angle = screen.addUnitValueEditor("Angle", UnitType.Number, UnitType.Number, 45, -90, 90)
         .setPrecision(1);
+    const dotShape = screen.addButtonSet("Dot shape", ["Round", "Euclidean"], 0);
     const tone = col.addGroup("Tone");
     const gamma = tone.addUnitValueEditor("Gamma", UnitType.Number, UnitType.Number, 1.5, 0.5, 4)
         .setPrecision(2).setShowPopupSlider(true);
@@ -377,19 +829,49 @@ function main() {
         .setPrecision(0).setShowPopupSlider(true);
     const output = col.addGroup("Output");
     const shape = output.addButtonSet("Dots as", ["One compound shape", "Separate dots"], 0);
+    const clip = output.addCheckBox("Clip to object", source.outline != null);
+    clip.isEnabled = source.outline != null;
     dlg.initialWidth = 380;
 
+    // "Dots can touch" as last set for round dots, kept while Euclidean dots are chosen.
+    let wasEuclidean = false, roundCanTouch = canTouch.value;
     const update = (preview) => {
+        const euclidean = dotShape.selectedIndex == 1;
+        // Euclidean dots always touch: they meet as a checkerboard at 50%. The option is unticked
+        // as well as grayed out, so it doesn't look on, and comes back when Round is chosen again.
+        // It is only set when the dot shape changes, and wasEuclidean is updated first, so if
+        // setting it sets off this update again, that update changes nothing.
+        if (euclidean != wasEuclidean) {
+            wasEuclidean = euclidean;
+            if (euclidean) {
+                roundCanTouch = canTouch.value;
+                canTouch.value = false;
+            }
+            else
+                canTouch.value = roundCanTouch;
+        }
+        canTouch.isEnabled = !euclidean;
+        const clipped = clip.value && source.outline != null;
         const cmd = dotsCommand(source, {
             cell: cell.value, angle: angle.value, gamma: gamma.value, minDot: minDot.value,
             canTouch: canTouch.value, dropOut: hybrid.value ? dropSize.value : 0,
-            separate: shape.selectedIndex == 1,
+            euclidean, clip: clipped, separate: shape.selectedIndex == 1,
         });
-        if (cmd)
-            doc.executeCommand(cmd, preview);
-        else
+        if (!cmd) {
             doc.clearPreviews();
-        return cmd != null;
+            return false;
+        }
+        // Affinity outlines every curve of a selected object inside a clip, which buries the dots
+        // under thousands of outlines, so the preview, and a clipped result, end with nothing
+        // selected. Deselecting inside the same command keeps the result one undo step.
+        if (preview || clipped)
+            doc.executeCommand(CompoundCommandBuilder.create()
+                .addCommand(cmd)
+                .addCommand(DocumentCommand.createSetSelection(Selection.createEmpty(doc)))
+                .createCommand(), preview);
+        else
+            doc.executeCommand(cmd);
+        return true;
     };
     dlg.onControlValueChangedHandler = () => update(true);
     update(true);
