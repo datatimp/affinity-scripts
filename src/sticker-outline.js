@@ -2,7 +2,7 @@
 Sticker Outline for Affinity: draws one solid sticker (die-cut) shape behind the selection, grown
 outward from the artwork by a set distance.
 
-Version 1.2.1
+Version 1.2.2
 Copyright (C) 2026 datatimp
 https://github.com/datatimp/affinity-scripts
 SPDX-License-Identifier: AGPL-3.0-or-later
@@ -28,7 +28,12 @@ O, a gap between letters) is dropped, so each piece of the sticker is solid. Pie
 far apart to touch stay separate pieces; raise the offset to join them.
 
 Add only works on objects in the document, so on OK the pieces are added and joined, the
-result is read, both steps are undone, and the finished outline is added as one object.
+result is read, the history is undone back to where it stood, and the finished outline is added
+as one object.
+
+A small offset on large art would make tens of thousands of pieces, which Add can take minutes to
+join. So past MAX_PIECES the pieces are made longer and the circles along smooth runs further
+apart until the count fits. The offset edges stay exact; corners and ends still get a circle each.
 
 Written against Affinity's scripting API (beta, Affinity 3.3).
 */
@@ -319,7 +324,9 @@ function segmentsOf(curve) {
 // replaces many bands and circles crowding into the hole, which can make Add fail (the counter of
 // an O did). With `fillHoles` (used only for the preview of pieces Add couldn't join), every
 // hole is left out that way.
-function stickerPieces(art, offset, fillHoles) {
+// `grain` is the least length of a piece (and twice the least gap between circles along a
+// smooth run), raised above the offset by cappedPieces when the offset alone makes too many.
+function stickerPieces(art, offset, fillHoles, grain = 0) {
     const { Curve, CurveBuilder, PolyCurve, Rectangle } = require('/geometry.js');
     const out = [];
     const single = (curve) => { const p = PolyCurve.create(); p.addCurve(curve); return p; };
@@ -363,7 +370,7 @@ function stickerPieces(art, offset, fillHoles) {
         const maxR = offset + strokeReach;
         const pieces = [];
         for (const seg of segments)
-            for (const s of shortPieces(seg, Math.PI / 24, Math.max(maxR / 2, 1)))
+            for (const s of shortPieces(seg, Math.PI / 24, Math.max(maxR / 2, grain / 2, 1)))
                 if (len(sub(s[3], s[0])) > EPS)
                     pieces.push(s);
         const total = pieces.reduce((t, s) => t + len(sub(s[3], s[0])), 0);
@@ -374,7 +381,7 @@ function stickerPieces(art, offset, fillHoles) {
         for (const s of pieces) {
             const l = len(sub(s[3], s[0]));
             const r0 = reachAt(done), r1 = reachAt(done + l);
-            if (r0 > 0 && (!lastCircle || len(sub(s[0], lastCircle)) >= Math.min(r0, lastR) / 2)) {
+            if (r0 > 0 && (!lastCircle || len(sub(s[0], lastCircle)) >= Math.max(Math.min(r0, lastR), grain) / 2)) {
                 push(circle(s[0], r0));
                 lastCircle = s[0];
                 lastR = r0;
@@ -437,13 +444,14 @@ function stickerPieces(art, offset, fillHoles) {
             // that overlap at such shallow angles that Add can fail on them (the tight centre of
             // a spiral did).
             let last = null, lastDir = null, lastCircle = null;
+            const step = Math.max(r, grain, 1);
             for (const seg of paths[ci]) {
-                for (const s of shortPieces(seg, Math.PI / 12, Math.max(r, 1))) {
+                for (const s of shortPieces(seg, Math.PI / 12, step)) {
                     if (len(sub(s[3], s[0])) < EPS && len(sub(s[1], s[0])) < EPS && len(sub(s[2], s[0])) < EPS)
                         continue;
                     const [d0, d2] = endTangents(s);
                     const corner = !lastDir || angleBetween(lastDir, d0) > Math.PI / 180;
-                    if (corner || !lastCircle || len(sub(s[0], lastCircle)) >= r / 2) {
+                    if (corner || !lastCircle || len(sub(s[0], lastCircle)) >= Math.max(r, grain) / 2) {
                         push(circle(s[0], r));
                         lastCircle = s[0];
                     }
@@ -463,6 +471,23 @@ function stickerPieces(art, offset, fillHoles) {
     return out;
 }
 
+// The most pieces Add is given in one go. Add's time grows faster than the count: about 7,000
+// pieces joined in 5 s and 15,000 in 18 s.
+const MAX_PIECES = 5000;
+
+// stickerPieces, with the pieces made longer (and the circles further apart) when the offset
+// alone makes more than MAX_PIECES. Bends still split the pieces however long they may be, so a
+// pass can fall short of the target and the next one lengthens them again.
+function cappedPieces(art, offset, fillHoles) {
+    let grain = 0;
+    let pieces = stickerPieces(art, offset, fillHoles, grain);
+    for (let pass = 0; pass < 4 && pieces.length > MAX_PIECES; ++pass) {
+        grain = Math.max(grain, offset, 1) * pieces.length / MAX_PIECES;
+        pieces = stickerPieces(art, offset, fillHoles, grain);
+    }
+    return pieces;
+}
+
 // The sticker's outline as one PolyCurve in spread coordinates, or null if Add could not join
 // the pieces. Add only works on objects in the document, so the pieces are added and joined for
 // real, the result is read, and both steps are undone: the document ends as it started.
@@ -479,15 +504,16 @@ function stickerOutline(doc, art, target, offset, colour, fillHoles) {
 
 // The pieces are never selected, so the Node tool never draws their nodes. They go in behind
 // `target` unselected, then Add joins them by an explicit list of those nodes, and the same
-// command selects the artwork again so the joined curve isn't selected either. Both steps are
-// undone: the document ends as it started.
+// command selects the artwork again so the joined curve isn't selected either. Then the history
+// is undone back to where it stood, however many steps that took: the document ends as it
+// started, and no piece is left behind.
 function joinedOutline(doc, art, target, offset, colour, fillHoles) {
     const { PolyCurve } = require('/geometry.js');
     const { CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { Selection } = require('/selections.js');
     // The same pieces with Fill holes on or off: the holes are filled afterwards, by keeping
     // only the outer edges of the joined result.
-    const pieces = stickerPieces(art, offset, false);
+    const pieces = cappedPieces(art, offset, false);
     if (pieces.length == 0)
         return null;
     const selected = doc.selection.nodes.toArray();
@@ -501,32 +527,49 @@ function joinedOutline(doc, art, target, offset, colour, fillHoles) {
         const at = kids.findIndex(n => n.isSameNode(target));
         return { kids, at };
     };
-    doc.executeCommand(addPiecesCommand(pieces, target, colour), false);
+    const history = doc.history;
+    const start = history.position;
     let outline = null;
-    let steps = 1;
-    const added = behind();
-    if (added.kids.length == count + pieces.length && added.at >= pieces.length) {
-        const nodes = added.kids.slice(added.at - pieces.length, added.at);
-        const compound = CompoundCommandBuilder.create();
-        compound.addCommand(DocumentCommand.createBoolOpUnion(Selection.create(doc, nodes)));
-        compound.addCommand(DocumentCommand.createSetSelection(Selection.create(doc, selected)));
-        doc.executeCommand(compound.createCommand(), false);
-        steps = 2;
-        // Joined, the pieces are one node, just behind the target.
-        const joined = behind();
-        const node = joined.kids.length == count + 1 && joined.at >= 1 ? joined.kids[joined.at - 1] : null;
-        if (node && node.polyCurve) {
-            const curves = node.polyCurve.curves.toArray ? node.polyCurve.curves.toArray() : [...node.polyCurve.curves];
-            const keep = fillHoles ? outermost(curves.map(segmentsOf)) : curves.map((_, i) => i);
-            outline = PolyCurve.create();
-            for (const i of keep)
-                outline.addCurve(curves[i]);
-            outline.transform(node.baseToSpreadTransform);
+    try {
+        doc.executeCommand(addPiecesCommand(pieces, target, colour), false);
+        const added = behind();
+        if (added.kids.length == count + pieces.length && added.at >= pieces.length) {
+            const nodes = added.kids.slice(added.at - pieces.length, added.at);
+            const compound = CompoundCommandBuilder.create();
+            compound.addCommand(DocumentCommand.createBoolOpUnion(Selection.create(doc, nodes)));
+            compound.addCommand(DocumentCommand.createSetSelection(Selection.create(doc, selected)));
+            doc.executeCommand(compound.createCommand(), false);
+            // Joined, the pieces are one node, just behind the target.
+            const joined = behind();
+            const node = joined.kids.length == count + 1 && joined.at >= 1 ? joined.kids[joined.at - 1] : null;
+            if (node && node.polyCurve) {
+                const curves = node.polyCurve.curves.toArray ? node.polyCurve.curves.toArray() : [...node.polyCurve.curves];
+                const keep = fillHoles ? outermost(curves.map(segmentsOf)) : curves.map((_, i) => i);
+                outline = PolyCurve.create();
+                for (const i of keep.filter(i => !isSpeck(curves[i])))
+                    outline.addCurve(curves[i]);
+                outline.transform(node.baseToSpreadTransform);
+            }
         }
     }
-    for (let i = 0; i < steps; ++i)
-        doc.history.undo();
+    finally {
+        // Back to where the history stood, never past it. Stops if an undo doesn't move it.
+        while (history.position > start) {
+            const at = history.position;
+            history.undo();
+            if (history.position >= at)
+                break;
+        }
+    }
     return outline;
+}
+
+// True for a curve less than a pixel across both ways: a speck left where pieces met not quite
+// edge to edge. Nobody sees it, but a cutter would still cut it.
+function isSpeck(curve) {
+    const pts = segmentsOf(curve).flat();
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    return Math.max(...xs) - Math.min(...xs) < 1 && Math.max(...ys) - Math.min(...ys) < 1;
 }
 
 // The command that adds `polys` behind `target` as curve objects in one colour, without
@@ -629,7 +672,7 @@ function main() {
     const preview = () => {
         doc.clearPreviews();
         const outline = stickerOutline(doc, art, target, offset.value, fill(), holes.value);
-        const polys = outline ? [outline] : stickerPieces(art, offset.value, holes.value);
+        const polys = outline ? [outline] : cappedPieces(art, offset.value, holes.value);
         if (polys.length == 0)
             return;
         doc.executeCommand(addPiecesCommand(polys, target, fill()), true);
