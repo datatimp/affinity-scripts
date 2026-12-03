@@ -1,6 +1,6 @@
 /*
-Sticker Outline for Affinity: draws one solid sticker (die-cut) shape behind the selection, grown
-outward from the artwork by a set distance.
+Sticker Outline for Affinity: draws one solid, round-cornered shape behind the selection that
+combines all of the artwork, grown outward from it by a set distance.
 
 Version 1.2.2
 Copyright (C) 2026 datatimp
@@ -18,7 +18,7 @@ tapered or drawn with a pen, counts at the width the pressure gives it at each p
 with only a stroke count as the stroke. Images and adjustments are skipped.
 
 How it works: the outline is everything within the offset distance of the artwork (the Minkowski
-sum of the artwork and a circle), with round corners as a cutter needs. Each Bezier segment is
+sum of the artwork and a circle), with round corners. Each Bezier segment is
 cut into short pieces; each piece contributes a band out to its offset curve (outside only for a
 filled shape, both sides for a stroke; where a tight inside bend would fold the band over itself,
 a rectangle along the piece's chord stands in), and circles round the corners, the open ends and
@@ -42,7 +42,7 @@ Written against Affinity's scripting API (beta, Affinity 3.3).
 
 // The script version, shown in its dialog title. Keep it the same as the Version line at the top
 // and the script name in Affinity.
-const VERSION = "1.2.1";
+const VERSION = "1.2.2";
 
 // STICKER-MATH-BEGIN (plain JavaScript, no Affinity APIs)
 
@@ -565,7 +565,7 @@ function joinedOutline(doc, art, target, offset, colour, fillHoles) {
 }
 
 // True for a curve less than a pixel across both ways: a speck left where pieces met not quite
-// edge to edge. Nobody sees it, but a cutter would still cut it.
+// edge to edge. Nobody would see it, but it would still be a stray curve in the outline.
 function isSpeck(curve) {
     const pts = segmentsOf(curve).flat();
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);

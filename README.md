@@ -13,7 +13,7 @@ Affinity's scripting is in beta, so a future Affinity update may need a script u
 | [Block Shadow](#block-shadow) | A solid, flat block shadow (a "long shadow") for each selected object | 1.6.1 |
 | [Make Pill](#make-pill) | A rounded pill with set padding around its text, wraps selected text, or refits selected pills | 1.1 |
 | [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots | 1.4.0 |
-| [Sticker Outline](#sticker-outline) | One solid, round-cornered sticker or die-cut shape around your artwork | 1.2.1 |
+| [Sticker Outline](#sticker-outline) | One solid, round-cornered shape that combines all your artwork | 1.2.2 |
 
 ## Install
 
@@ -172,8 +172,9 @@ Because the dots are real shapes, Affinity's vector tools keep working on them: 
 
 ![The words "Sticker Outline" with a heart and a swoosh, all inside one white sticker outline](images/sticker-outline.webp)
 
-Draws the shape you'd cut a sticker along: everything within a set distance of your artwork, with
-round corners, as one solid piece.
+Takes selected layers and produces one solid, round-cornered outline around your artwork, grown
+outward by a set distance. Handy when complex artwork needs one combined shape, for example to
+offset into a border.
 
 ## Directions
 
@@ -181,7 +182,7 @@ round corners, as one solid piece.
 2. Run **Sticker Outline**. The dialog previews the outline live on the canvas:
    - **Offset:** how far the outline sits outside the artwork.
    - **Fill holes:** off by default. Fills the counters of letters, the gaps between parts and any
-     other holes, so the sticker is solid.
+     other holes, so the outline is solid.
    - **Colour:** the outline's colour, white by default.
 3. Click **OK**. The artwork and the outline are grouped together, with the outline, a curve named
    "Sticker outline", at the bottom of the group.
