@@ -12,8 +12,8 @@ Affinity's scripting is in beta, so a future Affinity update may need a script u
 | --- | --- | --- |
 | [Block Shadow](#block-shadow) | A solid, flat block shadow (a "long shadow") for each selected object | 1.6.1 |
 | [Make Pill](#make-pill) | A rounded pill with set padding around its text, wraps selected text, or refits selected pills | 1.1 |
-| [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots | 1.4.0 |
-| [Sticker Outline](#sticker-outline) | One solid, round-cornered shape that combines all your artwork | 1.2.2 |
+| [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots or lines | 1.5.0 |
+| [Sticker Outline](#sticker-outline) | One solid, round-cornered shape that combines all your artwork | 1.3.0 |
 
 ## Install
 
@@ -152,15 +152,16 @@ Because the dots are real shapes, Affinity's vector tools keep working on them: 
 2. Run **Rosette Halftone**. The dialog previews the dots live on the canvas:
    - **Cell size:** the distance between dot centers.
    - **Angle:** the screen angle; 45° is the usual angle for black.
-   - **Dot shape:** **Round** (Rosette's circles) or **Euclidean**, the checkerboard dot of manga screentone. Euclidean dots grow from round to square, meet as a checkerboard at 50%, and past that the white gaps close into round white dots that shrink away. The dark half mirrors the light half, and full black prints solid. This is the script's own option.
+   - **Pattern:** **Round** (Rosette's circles) or **Euclidean**, the checkerboard dot of manga screentone. Euclidean dots grow from round to square, meet as a checkerboard at 50%, and past that the white gaps close into round white dots that shrink away. The dark half mirrors the light half, and full black prints solid. This is the script's own option.
+     **Line** and **Circular** draw lines instead of dots, like the line and circular modes of Affinity's Live Halftone. Line draws parallel lines at the screen angle; Circular draws rings around the center of the object, so Angle is grayed out. Each line thickens where the art is darker, one cell size apart, and full black prints solid. Lines break where the art is white, tapering to a point. **Minimum dot** sets the thinnest line, as a percentage of the cell. Dots can touch and hybrid screening don't apply to lines, so they're grayed out.
    - **Gamma:** above 1 opens up the highlights (smaller dots in light areas); below 1 makes the dots heavier. 1.5 is Rosette's default.
    - **Minimum dot (%):** the smallest dot drawn in any inked area, as a percentage of the largest dot. White stays bare paper either way.
    - **Dots can touch:** off by default. Normally the largest dot covers about 69% of its cell, so solid black prints as a dark dot pattern. On, the dots grow until they merge, and full black prints solid. Use it when the darks should stay dark. This is the script's own option; Rosette doesn't have it. Euclidean dots always meet, so it's grayed out for them.
    - **Hybrid screening:** off by default. On, light areas fade out as fewer dots instead of ever smaller ones, for a cleaner fade to nothing. Also the script's own option.
    - **Drop-out size (%):** with hybrid screening on, the dot size where the dots stop shrinking and start dropping out, as a percentage of the largest dot. 25 is the default.
-   - **Dots as:** one compound shape (lightest, easiest to recolor) or separate dots in a group.
+   - **Dots as:** one compound shape (lightest, easiest to recolor) or separate dots in a group. For Line and Circular, each stretch of line or whole ring is its own shape.
    - **Clip to object:** on by default. The dots are cut along the object's outline, the way screentone is cut along the drawn line, so the edge stays crisp. Off, the dots along the edge can poke out past it. The clip follows the object's fill outline, and only ink inside it counts, so a drop shadow or outer stroke can't lighten the dots along the edge. Turn it off when a stroke or effect outside that outline should get dots too.
-3. Click **OK**. The dots are added above the object, named "Rosette halftone", in one undo step. With **Clip to object** on, "Rosette halftone" is an invisible copy of the object's outline, with the dots inside it as "Halftone dots", and nothing is left selected: Affinity outlines every dot of a selected object inside a clip, which would hide the result. The object itself is unchanged; hide or delete it if you only want the dots.
+3. Click **OK**. The dots are added above the object, named "Rosette halftone", in one undo step. With **Clip to object** on, "Rosette halftone" is an invisible copy of the object's outline, with the dots inside it as "Halftone dots" (or "Halftone lines"), and nothing is left selected: Affinity outlines every dot of a selected object inside a clip, which would hide the result. The object itself is unchanged; hide or delete it if you only want the dots.
 
 ### Limits
 
@@ -180,7 +181,8 @@ offset into a border.
 
 1. Select the artwork: any number of objects or groups.
 2. Run **Sticker Outline**. The dialog previews the outline live on the canvas:
-   - **Offset:** how far the outline sits outside the artwork.
+   - **Offset:** how far the outline sits outside the artwork. At 0 you get just the artwork joined
+     into one solid shape, to offset yourself with the Contour tool or keep for later.
    - **Fill holes:** off by default. Fills the counters of letters, the gaps between parts and any
      other holes, so the outline is solid.
    - **Colour:** the outline's colour, white by default.
@@ -197,7 +199,7 @@ outline around the stroke. Images and adjustments are skipped.
 
 - The outline doesn't update when the artwork changes. Delete it and run the script again.
 - The in-between steps of a blend aren't real objects, so the script doesn't see them. Convert the blend group to curves first (**Vector > Convert to Curves**, or Ctrl+Enter), then run the script.
-- The outline has far more nodes than an offset path drawn by hand. Affinity's scripting has no offset path or Expand Stroke command, so the script builds the outline from many small pieces, and each joined edge leaves nodes behind.
+- Affinity doesn't let scripts use its Contour tool yet, so the script builds the outline itself from many small pieces. The result has more nodes than a contour you'd make by hand.
 
 ## Grouping
 
