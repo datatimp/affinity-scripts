@@ -2,7 +2,7 @@
 Block Shadow for Affinity: adds a solid, flat block shadow (a "long shadow") behind each selected
 object.
 
-Version 1.6.1
+Version 1.7.0
 Copyright (C) 2026 datatimp
 https://github.com/datatimp/affinity-scripts
 SPDX-License-Identifier: AGPL-3.0-or-later
@@ -22,12 +22,22 @@ mitered corner far out, so past four times the gap it's cut off flat instead (be
 Affinity does with a stroke's miter limit. The gap is empty, not white: whatever is behind shows
 through. The gap can't be more than the depth: the dialog pulls a bigger gap back to the depth.
 
-How it works: the shadow is exactly the area the object's outline sweeps as it slides along the
-shadow direction (the Minkowski sum of the shape and a line segment). Each Bezier segment of the
-outline is split where its tangent runs parallel to the direction, so every piece sweeps a simple
-band: the segment, a straight edge, the segment moved, and a straight edge back. The object plus
-all its bands, joined with Add (boolean union), is the shadow. No stacked copies, no
-approximation: the result is one clean vector shape.
+How it works: first each object's art is joined with Add (boolean union) into one solid shape,
+so overlapping pieces inside a group don't each cast their own edges. The shadow is exactly the
+area that solid's outline sweeps as it slides along the shadow direction (the Minkowski sum of
+the shape and a line segment). Each Bezier segment of the outline is split where its tangent runs
+parallel to the direction, so every piece sweeps a simple band: the segment, a straight edge, the
+segment moved, and a straight edge back. The solid plus all its bands, joined with Add, is the
+shadow. Add gives up silently on too many pieces at once, so a big set is joined in batches of
+250 and the batch results joined again. No stacked copies, no approximation: the result is one
+clean vector shape.
+
+A layer directly inside a Warp Group can't have anything added beside it, so the script says so
+and asks for the Warp Group, or what's inside the layer, instead.
+
+Too much for Add at once can freeze Affinity, or crash it. So the work is counted before anything
+is joined: artwork with more than 20,000 segments, or a shadow or gap needing more than 4,000
+pieces, is turned away with a message (in the dialog, for the live preview) instead.
 
 For a gap, the object is grown outward by the gap: a band from each short piece of its outline
 out to the offset curve, on the side away from its fill, plus a mitered wedge at each outward
@@ -42,7 +52,7 @@ Written against Affinity's scripting API (beta, Affinity 3.3).
 
 // The script version, shown in its dialog title. Keep it the same as the Version line at the top
 // and the script name in Affinity.
-const VERSION = "1.6.1";
+const VERSION = "1.7.0";
 
 // BLOCK-SHADOW-MATH-BEGIN (plain JavaScript, no Affinity APIs)
 
@@ -420,42 +430,6 @@ function grownPieces(outlines, gap) {
     return out;
 }
 
-// One command that adds a shadow behind each source ({node, outlines}): its pieces are added
-// selected behind the object, joined with Add and named. Null when there is nothing to draw.
-function shadowCommand(sources, settings) {
-    const { BlendMode } = require('affinity:common');
-    const { AddChildNodesCommandBuilder, CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
-    const { InsertionMode } = require('/document.js');
-    const { FillDescriptor } = require('/fills.js');
-    const { LineStyleDescriptor } = require('/linestyle.js');
-    const { PolyCurveNodeDefinition } = require('/nodes.js');
-
-    const v = shadowVector(settings.depth, settings.angle);
-    if (Math.hypot(v.x, v.y) < 1e-6)
-        return null;
-    const fill = FillDescriptor.createSolid(settings.colour, BlendMode.Normal);
-    const none = FillDescriptor.createNone();
-    const noLine = LineStyleDescriptor.createDefault(0);
-    const compound = CompoundCommandBuilder.create();
-    let count = 0;
-    for (const { node, outlines } of sources) {
-        if (outlines.length == 0)
-            continue;
-        const builder = AddChildNodesCommandBuilder.create();
-        builder.setInsertionTarget(node);
-        builder.setInsertionMode(InsertionMode.Behind);
-        // The pieces are in spread coordinates. A definition's transform is its placement on
-        // the spread even when it lands inside a rotated group, so none is set.
-        for (const poly of shadowPieces(outlines, v))
-            builder.addNode(PolyCurveNodeDefinition.create(poly, fill, none, noLine, none));
-        compound.addCommand(builder.createCommand(true));
-        compound.addCommand(DocumentCommand.createBoolOpUnion(null));
-        compound.addCommand(DocumentCommand.createSetDescription(null, NAME));
-        ++count;
-    }
-    return count ? compound.createCommand() : null;
-}
-
 function main() {
     const { Dialog, DialogResult } = require('/dialog.js');
     const { Document } = require('/document.js');
@@ -484,6 +458,25 @@ function main() {
         alert("The selection has no outlines to cast a shadow (images and adjustments don't).");
         return;
     }
+    // Artwork too detailed to join quickly is turned away before anything is joined.
+    const heavy = sources.filter(s => segmentCount(s.outlines) > MAX_SEGMENTS);
+    if (heavy.length) {
+        alert(`${namesOf(heavy.map(s => s.node))} ${heavy.length == 1 ? "has" : "have"} too much detail ` +
+            "for Block Shadow. Join it into one shape with Add, or simplify it, and run it again.");
+        sources.splice(0, sources.length, ...sources.filter(s => !heavy.includes(s)));
+        if (sources.length == 0)
+            return;
+    }
+    // Each source's art joined into one solid shape, once, before anything else. A source
+    // Affinity won't add anything beside is told about now and left out.
+    const refused = [];
+    joinSolids(doc, sources, refused);
+    if (refused.length) {
+        alert(refusedMessage(refused));
+        sources.splice(0, sources.length, ...sources.filter(s => !refused.some(r => r.isSameNode(s.node))));
+        if (sources.length == 0)
+            return;
+    }
 
     // A default depth of a tenth of the selection's size, rounded to a whole pixel.
     let size = 0;
@@ -500,6 +493,8 @@ function main() {
     const angle = shape.addUnitValueEditor("Direction (°)", UnitType.Number, UnitType.Number, -45, -180, 180)
         .setPrecision(1).setShowPopupSlider(true);
     const gap = shape.addUnitValueEditor("Gap", UnitType.Pixel, doc.units, 0, 0).setNoMaxValue();
+    // Says why there's no preview when an object is too detailed for the shadow or the gap.
+    const note = shape.addStaticText("", "").setIsVisible(false);
     const look = col.addGroup("Colour");
     const colour = look.addColourPicker("Colour", RGBA8(0, 0, 0, 255));
     dlg.initialWidth = 340;
@@ -508,10 +503,10 @@ function main() {
         depth: depth.value, angle: angle.value, gap: gap.value,
         colour: colour.value ?? RGBA8(0, 0, 0, 255),
     });
-    // Without a gap, the preview is the joined pieces behind each object, shown without touching
-    // the document. With one, the finished shadows are worked out (each step undone) and shown.
-    // The old preview is cleared first: without that, the first preview vanishes when the dialog
-    // opens and nothing shows until a value changes.
+    // The preview is the finished shadows, worked out (each step undone) and shown as one
+    // unselected curve each, without touching the document. Unselected, so Affinity doesn't draw
+    // every node of the shadow over the art. The old preview is cleared first: without that, the
+    // first preview vanishes when the dialog opens and nothing shows until a value changes.
     const preview = () => {
         // A gap as deep as the shadow leaves nothing of it, so the gap can't pass the depth: a
         // bigger gap is pulled back, and lowering the depth pulls the gap down with it.
@@ -519,8 +514,10 @@ function main() {
             gap.value = depth.value;
         doc.clearPreviews();
         const s = settings();
-        const cmd = s.gap > 0 ? finishedPreviewCommand(finishedShadows(doc, sources, s), s.colour)
-            : shadowCommand(sources, s);
+        const tooDetailed = [];
+        const cmd = finishedPreviewCommand(finishedShadows(doc, sources, s, tooDetailed), s.colour);
+        note.text = tooDetailedMessage(tooDetailed);
+        note.isVisible = tooDetailed.length > 0;
         // An old shadow being replaced is left out of the preview, as it will be on OK.
         if (cmd)
             doc.executeCommand(withoutOldShadows(doc, sources, cmd), true);
@@ -532,14 +529,46 @@ function main() {
     if ((result?.value ?? result) != DialogResult.Ok.value)
         return;
     const s = settings();
-    const shadows = finishedShadows(doc, sources, s);
-    if (shadows.length == 0) {
-        alert(s.gap > 0 ? "No shadow is left: the gap takes up the whole shadow, or Affinity " +
-            "couldn't cut the gap. Try a smaller or slightly different gap."
-            : "A depth of zero casts no shadow.");
+    if (!(s.depth > 0)) {
+        alert("A depth of zero casts no shadow.");
         return;
     }
-    doc.executeCommand(groupedCommand(doc, shadows, s.colour, sources), false);
+    const tooDetailed = [];
+    const shadows = finishedShadows(doc, sources, s, tooDetailed);
+    // Whatever worked is added; whatever didn't is named, never passed off as a shadow.
+    if (shadows.length)
+        doc.executeCommand(groupedCommand(doc, shadows, s.colour, sources), false);
+    if (tooDetailed.length)
+        alert(tooDetailedMessage(tooDetailed));
+    const failed = sources.filter(src => !shadows.some(sh => sh.node.isSameNode(src.node)) &&
+        !tooDetailed.some(t => t.node.isSameNode(src.node)));
+    if (failed.length)
+        alert(`Affinity couldn't make the shadow of ${namesOf(failed.map(f => f.node))}. ` +
+            (s.gap > 0 ? "The gap may take up the whole shadow. Try a smaller gap, or a slightly different depth or direction."
+                : "Try a slightly different depth or direction. Very detailed artwork can be too much for it."));
+}
+
+// The objects' layer names for a message, in quotes: "Booth 1", or "Booth 1" and "Booth 2".
+function namesOf(nodes) {
+    const names = nodes.map(n => `"${n.userDescription || n.description || "the selected object"}"`);
+    return names.length == 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+// The message for objects too detailed for their shadow or gap ([{node, gap}] from
+// finishedShadows), or "" for none.
+function tooDetailedMessage(entries) {
+    const say = (list, what, advice) => list.length == 0 ? [] :
+        [`${namesOf(list.map(e => e.node))} ${list.length == 1 ? "has" : "have"} too much detail ${what}. ${advice}`];
+    return [
+        ...say(entries.filter(e => !e.gap), "for Block Shadow", "Simplify it and run it again."),
+        ...say(entries.filter(e => e.gap), "for a gap", "Try it without one."),
+    ].join(" ");
+}
+
+// The message for objects Affinity won't add a shadow beside.
+function refusedMessage(nodes) {
+    return `Affinity won't let Block Shadow add a shadow beside ${namesOf(nodes)}. This happens to ` +
+        "a layer directly inside a Warp Group. Select the Warp Group itself, or what's inside the layer, and run it again.";
 }
 
 // `cmd` followed by deleting every old shadow the sources replace, as one command. Just `cmd` when
@@ -559,8 +588,9 @@ function withoutOldShadows(doc, sources, cmd) {
 // Adds each item's polys ({node, polys}) behind its node, joins them with Add or Subtract (the
 // first poly is kept and the rest cut from it), reads each result, and undoes the step: the
 // document ends as it started. Returns [{node, poly}] for the items whose operation gave exactly
-// one non-empty shape.
-function joinedOutlines(doc, items, subtract) {
+// one non-empty shape. An item Affinity won't add anything next to (an object directly inside a
+// Warp Group) is left out, and its node goes into `refused` when given.
+function joinedOutlines(doc, items, subtract, refused = null) {
     const { BlendMode } = require('affinity:common');
     const { AddChildNodesCommandBuilder, CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { InsertionMode } = require('/document.js');
@@ -569,14 +599,15 @@ function joinedOutlines(doc, items, subtract) {
     const { PolyCurveNodeDefinition } = require('/nodes.js');
     const { RGBA8 } = require('/colours.js');
 
-    const live = items.filter(item => item.polys.length > 0);
-    if (live.length == 0)
-        return [];
     const fill = FillDescriptor.createSolid(RGBA8(0, 0, 0, 255), BlendMode.Normal);
     const none = FillDescriptor.createNone();
     const noLine = LineStyleDescriptor.createDefault(0);
     const compound = CompoundCommandBuilder.create();
-    for (const { node, polys } of live) {
+    const live = [];
+    for (const item of items) {
+        const { node, polys } = item;
+        if (polys.length == 0)
+            continue;
         // Each poly is inserted directly behind the object, so each one added lands below the
         // ones before it. Adding them in reverse puts the first poly at the bottom, the one
         // Subtract keeps.
@@ -585,11 +616,24 @@ function joinedOutlines(doc, items, subtract) {
         builder.setInsertionMode(InsertionMode.Behind);
         for (const poly of [...polys].reverse())
             builder.addNode(PolyCurveNodeDefinition.create(poly, fill, none, noLine, none));
-        compound.addCommand(builder.createCommand(true));
+        let add;
+        try {
+            add = builder.createCommand(true);
+        }
+        catch (err) {
+            // Affinity refuses to add anything beside an object directly inside a Warp Group.
+            refused?.push(node);
+            continue;
+        }
+        compound.addCommand(add);
         compound.addCommand(subtract ? DocumentCommand.createBoolOpSubtract(null)
             : DocumentCommand.createBoolOpUnion(null));
         compound.addCommand(DocumentCommand.createSetDescription(null, WORKING));
+        live.push(item);
     }
+    if (live.length == 0)
+        return [];
+    const start = doc.history.position;
     doc.executeCommand(compound.createCommand(), false);
     const out = [];
     for (const { node } of live) {
@@ -607,22 +651,118 @@ function joinedOutlines(doc, items, subtract) {
             out.push({ node, poly });
         }
     }
-    doc.history.undo();
+    // Back to where the history stood, however many steps that took. Stops if an undo doesn't
+    // move it.
+    while (doc.history.position > start) {
+        const at = doc.history.position;
+        doc.history.undo();
+        if (doc.history.position >= at)
+            break;
+    }
     return out;
 }
 
-// The finished shadow of each source as one PolyCurve in spread coordinates: [{node, poly}]. With
-// a gap, each object grown by the gap is cut out of its shadow.
-function finishedShadows(doc, sources, settings) {
-    const cmd = shadowCommand(sources, settings);
-    if (!cmd)
+// Add joins this many pieces at most in one go. Given many more, it can fail for the whole lot
+// (a booth illustration's 1,448 shadow pieces did, though any 250 of them joined), so larger sets
+// are joined in batches and the batches' results joined after.
+const BATCH = 250;
+
+// No new batch starts once joining has taken this long, so artwork Add can't join fails in
+// seconds instead of freezing Affinity for minutes.
+const JOIN_BUDGET_MS = 15000;
+
+// The most a run asks of Add, counted before anything is joined, so very detailed artwork is
+// turned away with a message instead of freezing Affinity (or crashing it: too much given to Add
+// at once can). Measured: 19,200 segments of artwork join into a solid in 0.6 s; a booth
+// illustration's 1,442 shadow pieces join in 0.5 s, its 8,467 pieces for a 6 px gap in 5 s.
+const MAX_SEGMENTS = 20000; // the artwork's own segments, before it's joined into a solid
+const MAX_PIECES = 4000;    // the pieces of one shadow, or of one object grown by the gap
+
+// The number of Bezier segments in `outlines`.
+function segmentCount(outlines) {
+    let n = 0;
+    for (const poly of outlines)
+        for (const curve of poly.curves)
+            n += curve.beziers.toArray().length;
+    return n;
+}
+
+// joinedOutlines for Add, joining an item with more than BATCH polys in batches, and trying an
+// item that fails again in smaller batches.
+function joinedUnion(doc, items, refused = null) {
+    const out = joinedOutlines(doc, items.filter(item => item.polys.length <= BATCH), false, refused);
+    const deadline = Date.now() + JOIN_BUDGET_MS;
+    for (const { node, polys } of items) {
+        if (polys.length < 2 || out.some(o => o.node.isSameNode(node)) || refused?.some(r => r.isSameNode(node)))
+            continue;
+        const size = polys.length > BATCH ? BATCH : Math.max(2, Math.floor(polys.length / 4));
+        const poly = unionInBatches(doc, node, polys, size, deadline, refused);
+        if (poly)
+            out.push({ node, poly });
+    }
+    return out;
+}
+
+// `polys` joined with Add behind `node`, `size` at a time, then the results joined the same way
+// until one is left. A batch that fails is tried again in smaller batches. Null if Add can't join
+// them, or the deadline passes.
+function unionInBatches(doc, node, polys, size, deadline, refused = null) {
+    let parts = polys;
+    while (parts.length > 1) {
+        const next = [];
+        for (let i = 0; i < parts.length; i += size) {
+            const chunk = parts.slice(i, i + size);
+            if (chunk.length == 1) {
+                next.push(chunk[0]);
+                continue;
+            }
+            if (Date.now() > deadline)
+                return null;
+            let joined = joinedOutlines(doc, [{ node, polys: chunk }], false, refused)[0]?.poly ?? null;
+            if (!joined && refused?.some(r => r.isSameNode(node)))
+                return null;
+            if (!joined && size > 2)
+                joined = unionInBatches(doc, node, chunk, Math.max(2, Math.floor(size / 4)), deadline);
+            if (!joined)
+                return null;
+            next.push(joined);
+        }
+        parts = next;
+    }
+    return parts[0] ?? null;
+}
+
+// Each source's artwork joined into one solid shape, in place of its separate outlines: only the
+// solid's outside edge (and its holes) casts the shadow, not every shape where they overlap or sit
+// on one another, so there are far fewer pieces for Add to join. A source Add can't join keeps its
+// outlines. A source Affinity won't add anything beside goes into `refused`.
+function joinSolids(doc, sources, refused) {
+    const solids = joinedUnion(doc, sources.map(s => ({ node: s.node, polys: s.outlines })), refused);
+    for (const { node, poly } of solids)
+        sources.find(s => s.node.isSameNode(node)).outlines = [poly];
+}
+
+// The finished shadow of each source as one PolyCurve in spread coordinates: [{node, poly}]. A
+// source whose shadow Add couldn't join is missing from the list. With a gap, each object grown by
+// the gap is cut out of its shadow. A source with more than MAX_PIECES pieces for its shadow, or
+// for its gap, is missing too, and goes into `tooDetailed` as {node, gap}, before any joining.
+function finishedShadows(doc, sources, settings, tooDetailed = []) {
+    const v = shadowVector(settings.depth, settings.angle);
+    if (Math.hypot(v.x, v.y) < 1e-6)
         return [];
-    const shadows = shadowOutlines(doc, sources, cmd);
+    const withinCap = (items, gap) => items.filter(({ node, polys }) => {
+        if (polys.length <= MAX_PIECES)
+            return true;
+        tooDetailed.push({ node, gap });
+        return false;
+    });
+    const shadows = joinedUnion(doc,
+        withinCap(sources.map(s => ({ node: s.node, polys: shadowPieces(s.outlines, v) })), false));
     if (!(settings.gap > 0) || shadows.length == 0)
         return shadows;
     const outlinesOf = (node) => sources.find(s => s.node.isSameNode(node)).outlines;
-    const grown = joinedOutlines(doc,
-        shadows.map(({ node }) => ({ node, polys: grownPieces(outlinesOf(node), settings.gap) })), false);
+    const grown = joinedUnion(doc,
+        withinCap(shadows.map(({ node }) => ({ node, polys: grownPieces(outlinesOf(node), settings.gap) })), true));
     const cuts = [];
     for (const { node, poly } of shadows) {
         const g = grown.find(item => item.node.isSameNode(node));
@@ -630,27 +770,6 @@ function finishedShadows(doc, sources, settings) {
             cuts.push({ node, polys: [poly, g.poly] });
     }
     return joinedOutlines(doc, cuts, true);
-}
-
-// The joined shadow of each source as one PolyCurve in spread coordinates: [{node, poly}]. Add
-// only works on objects in the document, so `cmd` (from shadowCommand) adds and joins the pieces
-// for real, each result is read, and the step is undone: the document ends as it started.
-function shadowOutlines(doc, sources, cmd) {
-    doc.executeCommand(cmd, false);
-    const out = [];
-    for (const { node } of sources) {
-        // Each shadow was added directly behind its object, so it is the sibling before it.
-        const siblings = node.parent ? [...node.parent.children] : [];
-        const i = siblings.findIndex(n => n.isSameNode(node));
-        const shadow = i > 0 ? siblings[i - 1] : null;
-        if (shadow && shadow.description == NAME && shadow.polyCurve) {
-            const poly = shadow.polyCurve.clone();
-            poly.transform(shadow.baseToSpreadTransform);
-            out.push({ node, poly });
-        }
-    }
-    doc.history.undo();
-    return out;
 }
 
 // A preview of finished shadows: each added behind its object in `colour`.
@@ -715,4 +834,10 @@ function groupedCommand(doc, shadows, colour, sources) {
     return compound.createCommand();
 }
 
-main();
+// Anything unexpected is reported instead of the script just stopping.
+try {
+    main();
+}
+catch (err) {
+    alert(`Block Shadow stopped: ${err?.message ?? err}`);
+}

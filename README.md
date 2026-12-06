@@ -10,7 +10,7 @@ Affinity's scripting is in beta, so a future Affinity update may need a script u
 
 | Script | What it does | Version |
 | --- | --- | --- |
-| [Block Shadow](#block-shadow) | A solid, flat block shadow (a "long shadow") for each selected object | 1.6.1 |
+| [Block Shadow](#block-shadow) | A solid, flat block shadow (a "long shadow") for each selected object | 1.7.0 |
 | [Make Pill](#make-pill) | A rounded pill with set padding around its text, wraps selected text, or refits selected pills | 1.1 |
 | [Rosette Halftone](#rosette-halftone) | Turns an object into a black halftone of true vector dots or lines | 1.5.0 |
 | [Sticker Outline](#sticker-outline) | One solid, round-cornered shape that combines all your artwork | 1.3.0 |
@@ -99,6 +99,8 @@ object's own: a sharp corner keeps a sharp (mitered) corner, a rounded one stays
 
 - Strokes don't cast a shadow, only fills. To shadow a thick stroke, use Layer ▸ Expand Stroke first.
 - The shadow doesn't update when the object changes. Run the script again to replace it.
+- Very detailed artwork gets a message instead of a shadow, so Affinity doesn't freeze. A gap takes more work than the shadow, so detailed art may get a shadow but not a gap.
+- Affinity won't let a script add a shadow beside a layer that sits directly inside a Warp Group. Select the Warp Group itself, or what's inside the layer.
 
 ## Make Pill
 
