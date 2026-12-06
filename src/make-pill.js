@@ -12,7 +12,7 @@ The script does one of three things, depending on what's selected when you run i
 
 Make a pill (nothing selected): a dialog asks for the text and the left, right, top and bottom
 padding in pixels, with a live preview; OK adds a group named "Pill" holding a fully rounded
-rectangle with a 2 px black stroke and no fill, and the text, centred, as artistic text on top,
+rectangle with a 2 px black stroke and no fill, and the text, centered, as artistic text on top,
 in one undo step. It uses Affinity's default text style and lands in the middle of the spread.
 The rectangle is an ordinary shape, so its corners, fill and stroke stay editable.
 
@@ -32,10 +32,10 @@ How the pill is fitted:
   its text.
 - Height: the font's cap height plus the top and bottom padding. It's the font that's measured,
   not the word, so every pill with the same font and size comes out the same height.
-- Up and down: the shape is centred on the letters, descenders included, the way Affinity's
-  Align Vertical Centre centres text. For a word in capitals, the top and bottom padding land
+- Up and down: the shape is centered on the letters, descenders included, the way Affinity's
+  Align Vertical Center centers text. For a word in capitals, the top and bottom padding land
   exactly above the capitals and below the baseline; a word with descenders (g, p, y) rises a
-  little so it's centred as a whole. Uneven top and bottom padding move the shape by half the
+  little so it's centered as a whole. Uneven top and bottom padding move the shape by half the
   difference.
 The padding runs to the shape's path; a stroke sits half inside and half outside that.
 
@@ -49,7 +49,7 @@ round ends stay round and corner radii aren't stretched.
 
 Limits: one line of text per pill. Pills and text that are rotated or skewed are skipped. Text
 typed into a shape itself is skipped too, since Affinity places that text and the script can't
-centre it; select it on its own and run the script to make a new pill in the same font, placed
+center it; select it on its own and run the script to make a new pill in the same font, placed
 just below it.
 
 Written against Affinity's scripting API (beta, Affinity 3.3).
@@ -88,10 +88,10 @@ function newTextMetrics(probe, x, y) {
 
 // The shape's box. Left and right: the ink's edges pushed out by their padding. Height: the cap
 // height plus the top and bottom padding, the same for every pill in a font and size. Up and
-// down, the box is centred on the ink, as Affinity's Align Vertical Centre does, then nudged by
+// down, the box is centered on the ink, as Affinity's Align Vertical Center does, then nudged by
 // half the difference between bottom and top padding. For a word in capitals the ink runs from
 // cap height to baseline, so top and bottom padding land exactly; a word with descenders rises
-// to centre its ink, descenders included.
+// to center its ink, descenders included.
 function paddedBox(metrics, pad) {
     const height = metrics.capHeight + pad.top + pad.bottom;
     const middle = (metrics.ink.t + metrics.ink.b) / 2 + (pad.bottom - pad.top) / 2;
@@ -140,9 +140,9 @@ function inkBox(node) {
     return box;
 }
 
-// A story builder holding `text` in the glyph attributes `atts`, centred. New pills and their
+// A story builder holding `text` in the glyph attributes `atts`, centered. New pills and their
 // probes share this, so a probe's ink lines up with the new text's.
-function centredStory(atts, text) {
+function centeredStory(atts, text) {
     const { ParagraphAlignXType } = require('/paragraphatts.js');
     const { StoryBuilder } = require('/storybuilder.js');
 
@@ -240,7 +240,7 @@ function measureProbes(doc, jobs) {
     const { ArtTextNodeDefinition } = require('/nodes.js');
 
     const probe = (atts, text) =>
-        ArtTextNodeDefinition.createFromStoryBuilder({ x: 0, y: 0 }, centredStory(atts, text));
+        ArtTextNodeDefinition.createFromStoryBuilder({ x: 0, y: 0 }, centeredStory(atts, text));
     const kinds = [null, "H"];
     const builder = AddChildNodesCommandBuilder.create();
     for (const { atts, text } of jobs)
@@ -360,7 +360,7 @@ function makeCommand(atts, text, origin, metrics, pad) {
     // Added in this order, the shape ends up behind the text.
     const builder = AddChildNodesCommandBuilder.create();
     builder.addNode(pillNode(box));
-    builder.addNode(ArtTextNodeDefinition.createFromStoryBuilder(origin, centredStory(atts, text)));
+    builder.addNode(ArtTextNodeDefinition.createFromStoryBuilder(origin, centeredStory(atts, text)));
     const compound = CompoundCommandBuilder.create();
     compound.addCommand(builder.createCommand(true));
     compound.addCommand(DocumentCommand.createGroupNodes(null));

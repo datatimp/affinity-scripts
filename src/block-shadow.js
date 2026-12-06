@@ -8,7 +8,7 @@ https://github.com/datatimp/affinity-scripts
 SPDX-License-Identifier: AGPL-3.0-or-later
 
 Select one or more objects and run the script. A dialog sets the depth, direction, gap and
-colour, with a live preview; OK groups each selected object with one curve object named "Block
+color, with a live preview; OK groups each selected object with one curve object named "Block
 shadow" at the bottom of its group, all in one undo step. The objects themselves are not changed.
 
 Works on curves, shapes, artistic and frame text, and groups (a group gets one shadow for all its
@@ -495,13 +495,13 @@ function main() {
     const gap = shape.addUnitValueEditor("Gap", UnitType.Pixel, doc.units, 0, 0).setNoMaxValue();
     // Says why there's no preview when an object is too detailed for the shadow or the gap.
     const note = shape.addStaticText("", "").setIsVisible(false);
-    const look = col.addGroup("Colour");
-    const colour = look.addColourPicker("Colour", RGBA8(0, 0, 0, 255));
+    const look = col.addGroup("Color");
+    const color = look.addColourPicker("Color", RGBA8(0, 0, 0, 255));
     dlg.initialWidth = 340;
 
     const settings = () => ({
         depth: depth.value, angle: angle.value, gap: gap.value,
-        colour: colour.value ?? RGBA8(0, 0, 0, 255),
+        color: color.value ?? RGBA8(0, 0, 0, 255),
     });
     // The preview is the finished shadows, worked out (each step undone) and shown as one
     // unselected curve each, without touching the document. Unselected, so Affinity doesn't draw
@@ -515,7 +515,7 @@ function main() {
         doc.clearPreviews();
         const s = settings();
         const tooDetailed = [];
-        const cmd = finishedPreviewCommand(finishedShadows(doc, sources, s, tooDetailed), s.colour);
+        const cmd = finishedPreviewCommand(finishedShadows(doc, sources, s, tooDetailed), s.color);
         note.text = tooDetailedMessage(tooDetailed);
         note.isVisible = tooDetailed.length > 0;
         // An old shadow being replaced is left out of the preview, as it will be on OK.
@@ -537,7 +537,7 @@ function main() {
     const shadows = finishedShadows(doc, sources, s, tooDetailed);
     // Whatever worked is added; whatever didn't is named, never passed off as a shadow.
     if (shadows.length)
-        doc.executeCommand(groupedCommand(doc, shadows, s.colour, sources), false);
+        doc.executeCommand(groupedCommand(doc, shadows, s.color, sources), false);
     if (tooDetailed.length)
         alert(tooDetailedMessage(tooDetailed));
     const failed = sources.filter(src => !shadows.some(sh => sh.node.isSameNode(src.node)) &&
@@ -772,8 +772,8 @@ function finishedShadows(doc, sources, settings, tooDetailed = []) {
     return joinedOutlines(doc, cuts, true);
 }
 
-// A preview of finished shadows: each added behind its object in `colour`.
-function finishedPreviewCommand(shadows, colour) {
+// A preview of finished shadows: each added behind its object in `color`.
+function finishedPreviewCommand(shadows, color) {
     const { BlendMode } = require('affinity:common');
     const { AddChildNodesCommandBuilder, CompoundCommandBuilder } = require('/commands.js');
     const { InsertionMode } = require('/document.js');
@@ -783,7 +783,7 @@ function finishedPreviewCommand(shadows, colour) {
 
     if (shadows.length == 0)
         return null;
-    const fill = FillDescriptor.createSolid(colour, BlendMode.Normal);
+    const fill = FillDescriptor.createSolid(color, BlendMode.Normal);
     const none = FillDescriptor.createNone();
     const noLine = LineStyleDescriptor.createDefault(0);
     const compound = CompoundCommandBuilder.create();
@@ -797,10 +797,10 @@ function finishedPreviewCommand(shadows, colour) {
     return compound.createCommand();
 }
 
-// The command that groups each object with its shadow, the shadow (named NAME, in `colour`) at
+// The command that groups each object with its shadow, the shadow (named NAME, in `color`) at
 // the bottom of the group, all in one undo step. A source that is already a Block Shadow group
 // keeps its group: its old shadow is deleted and the new one goes in at the bottom.
-function groupedCommand(doc, shadows, colour, sources) {
+function groupedCommand(doc, shadows, color, sources) {
     const { BlendMode } = require('affinity:common');
     const { AddChildNodesCommandBuilder, CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { InsertionMode } = require('/document.js');
@@ -809,7 +809,7 @@ function groupedCommand(doc, shadows, colour, sources) {
     const { PolyCurveNodeDefinition } = require('/nodes.js');
     const { Selection } = require('/selections.js');
 
-    const fill = FillDescriptor.createSolid(colour, BlendMode.Normal);
+    const fill = FillDescriptor.createSolid(color, BlendMode.Normal);
     const none = FillDescriptor.createNone();
     const noLine = LineStyleDescriptor.createDefault(0);
     const compound = CompoundCommandBuilder.create();

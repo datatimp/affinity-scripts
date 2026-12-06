@@ -82,7 +82,7 @@ flat on.
    - **Direction (°):** which way it falls. 0° is right, 90° is up, -45° is down and to the right.
    - **Gap:** an empty band between the object and its shadow, 0 by default. It can't be more
      than the depth. See below.
-   - **Colour:** the shadow's colour.
+   - **Color:** the shadow's color.
 3. Click **OK**. Each object is grouped with its shadow, a curve named "Block shadow" at the
    bottom of the group.
 
@@ -187,7 +187,7 @@ offset into a border.
      into one solid shape, to offset yourself with the Contour tool or keep for later.
    - **Fill holes:** off by default. Fills the counters of letters, the gaps between parts and any
      other holes, so the outline is solid.
-   - **Colour:** the outline's colour, white by default.
+   - **Color:** the outline's color, white by default.
 3. Click **OK**. The artwork and the outline are grouped together, with the outline, a curve named
    "Sticker outline", at the bottom of the group.
 

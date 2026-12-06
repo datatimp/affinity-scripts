@@ -11,8 +11,8 @@ dot size, with a live preview; OK adds the dots above the object as one compound
 separate dots), in one undo step. The object itself is left as it was.
 
 The dot math is Rosette's (src/rosette/halftone.py in https://github.com/datatimp/rosette-halftone):
-Gaussian pre-blur at half a cell, a rotated square grid centred on the art, bilinear sampling at
-each dot centre, gamma, and an area-proportional radius capped at 0.47 of a cell. Partly
+Gaussian pre-blur at half a cell, a rotated square grid centered on the art, bilinear sampling at
+each dot center, gamma, and an area-proportional radius capped at 0.47 of a cell. Partly
 transparent art prints lighter, as it would over white paper. Outside the art there are no dots,
 and near its edge the blur takes in the art's own ink only, so a black shape stays black right to
 its edge (Affinity's Live Halftone treats the outside as dark and rings the shape with dots).
@@ -29,7 +29,7 @@ dots grow from round to a diamond, meet their neighbours as a checkerboard at 50
 the white gaps close into round white dots that shrink away, so the dark half mirrors the light.
 
 "Line" and "Circular" are this script's own options too, after the modes of Affinity's Live
-Halftone: lines at the screen angle, or rings around the art's centre, one cell apart, each as wide
+Halftone: lines at the screen angle, or rings around the art's center, one cell apart, each as wide
 as the ink calls for, so full ink prints solid.
 
 "Clip to object" (on by default) puts the dots inside an invisible copy of the object's outline,
@@ -77,7 +77,7 @@ function radiusForCoverage(coverage) {
 }
 
 // Euclidean dots are drawn in cell units: the cell runs from -1 to 1 along the screen grid, with
-// the dot at its centre. The spot function cos(πu) + cos(πv) = k traces the dot's edge, from
+// the dot at its center. The spot function cos(πu) + cos(πv) = k traces the dot's edge, from
 // k = 2 (no dot) to k = 0 (the 50% dot: a diamond whose points touch the four neighbouring dots).
 // Each quarter of the edge is one cubic Bezier from (a, 0) to (0, a) with handles (a, h) and
 // (h, a), with h set so the curve passes through the spot function's own point on the diagonal:
@@ -137,7 +137,7 @@ function euclideanForCoverage(coverage) {
 // four cells meet, and each is the black dot's shape for the ink left over, so neighbouring cells
 // at 50% meet in the same diamond from both sides. All outlines run the same way round.
 // `corners` is the ink at the corners (1, 1), (-1, 1), (-1, -1) and (1, -1), each sizing the
-// white dot centred there. The four cells around a white dot all read the same corner, so its
+// white dot centered there. The four cells around a white dot all read the same corner, so its
 // quarters match and it comes out whole, even where the tone changes from cell to cell.
 function euclideanOutline(coverage, corners = [coverage, coverage, coverage, coverage]) {
     if (coverage <= 0.5) {
@@ -210,8 +210,8 @@ function densityFromPixels(data, w, h, format) {
         const p = i * 4;
         const a = data[p + 3] / max;
         const luma = (0.2126 * data[p] + 0.7152 * data[p + 1] + 0.0722 * data[p + 2]) / max;
-        // Over white: straight colour is a * colour + (1 - a); premultiplied colour already holds
-        // the a * colour part.
+        // Over white: straight color is a * color + (1 - a); premultiplied color already holds
+        // the a * color part.
         out[i] = Math.max(0, premultiplied ? a - luma : a * (1 - luma));
     }
     return out;
@@ -260,8 +260,8 @@ function edgeFromPixels(data, w, h, format) {
     return out;
 }
 
-// True when no pixel has a colour channel above its alpha, which straight (unpremultiplied)
-// colour almost always has somewhere when any pixel is partly transparent. Fully opaque images
+// True when no pixel has a color channel above its alpha, which straight (unpremultiplied)
+// color almost always has somewhere when any pixel is partly transparent. Fully opaque images
 // read the same either way.
 function isPremultiplied(data, count) {
     for (let p = 0; p < count * 4; p += 4) {
@@ -323,7 +323,7 @@ function gaussianBlur(src, w, h, sigma) {
     return out;
 }
 
-// Bilinear sample at (x, y), with pixel centres at whole numbers as in Rosette; edges extended.
+// Bilinear sample at (x, y), with pixel centers at whole numbers as in Rosette; edges extended.
 function sampleBilinear(arr, w, h, x, y) {
     const cx = (v, hi) => (v < 0 ? 0 : v > hi ? hi : v);
     const x0 = Math.floor(x), y0 = Math.floor(y);
@@ -334,17 +334,17 @@ function sampleBilinear(arr, w, h, x, y) {
 }
 
 // Dots {x, y, r} in pixels of the density image: Rosette's rotated grid (halftone.py, _iter_dots)
-// over the image's diagonal, centred on the image, keeping dots whose centre lies on the image.
+// over the image's diagonal, centered on the image, keeping dots whose center lies on the image.
 // `minRadius` is a fraction (0–1) of the largest dot, as Rosette's --min-radius. With `canTouch`,
 // dots grow past touching until full ink is solid black, each covering as much of its cell as the
 // ink calls for. `dropOut` (0–1 of the largest dot, 0 for off) turns on hybrid screening: a dot
 // that would be smaller than that stays at that size, and BAYER_4 picks which cells keep one.
-// `mask` (from maskFromPixels, optional) marks where the art is: a dot centred outside it gets
+// `mask` (from maskFromPixels, optional) marks where the art is: a dot centered outside it gets
 // none, and a dot near its edge is blurred from the ink inside it only, so the edge keeps its tone.
 // With `euclidean`, dots are {x, y, c, corners} instead, c the share of the cell to ink and corners
 // (past 50% only) the ink at its four corners (see euclideanOutline), and `canTouch` is ignored:
 // the minimum and drop-out sizes are then a share of the 50% dot's width.
-// With `reachEdges` (for dots that will be clipped to the art), a cell centred just outside the
+// With `reachEdges` (for dots that will be clipped to the art), a cell centered just outside the
 // art still gets a dot when any of it lies on the art, inked from the art beside it, so the clip
 // leaves no bare notches along the edge, and a separate dot with less than MIN_VISIBLE_SHARE of it
 // on the art is dropped, so the clip leaves no slivers. `edge` (from edgeFromPixels, optional)
@@ -372,7 +372,7 @@ function computeDots(density, w, h, opts) {
     const cosA = Math.cos(rad), sinA = Math.sin(rad);
     const halfGrid = Math.hypot(w, h);
     const count = Math.ceil(2 * halfGrid / cellPx) + 2;
-    // True when the point (u, v) of the cell centred at (px, py), in cell units along the grid
+    // True when the point (u, v) of the cell centered at (px, py), in cell units along the grid
     // (the cell runs from -1 to 1), lies on the art.
     const half = cellPx / 2;
     const onArt = (px, py, u, v) => {
@@ -380,7 +380,7 @@ function computeDots(density, w, h, opts) {
         const y = Math.round(py + (u * sinA + v * cosA) * half);
         return x >= 0 && x < w && y >= 0 && y < h && mask[y * w + x] > 0;
     };
-    // True when the cell centred at (px, py) reaches the art at a corner or edge midpoint.
+    // True when the cell centered at (px, py) reaches the art at a corner or edge midpoint.
     const CELL_PROBES = [[1, 1], [-1, 1], [-1, -1], [1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]];
     const cellReachesArt = (px, py) => CELL_PROBES.some(([u, v]) => onArt(px, py, u, v));
     // As onArt, but placing the art's edge where its pixels are half covered, read between pixels,
@@ -392,12 +392,12 @@ function computeDots(density, w, h, opts) {
         ? (px, py, u, v) => {
             const x = px + (u * cosA - v * sinA) * half;
             const y = py + (u * sinA + v * cosA) * half;
-            // Pixel i covers i to i + 1, so its centre is at i + 0.5.
+            // Pixel i covers i to i + 1, so its center is at i + 0.5.
             return x >= 0 && x <= w && y >= 0 && y <= h && sampleBilinear(edge, w, h, x - 0.5, y - 0.5) >= 0.5;
         }
         : onArt;
     // The share (0–1) of a dot that lands on the art. `extent` is how far the dot reaches from its
-    // centre and `inDot(u, v)` says whether a point is in it, both in cell units. A dot well inside
+    // center and `inDot(u, v)` says whether a point is in it, both in cell units. A dot well inside
     // the art is all on it; one on the edge is checked at a grid of points over it.
     const visibleShare = (px, py, extent, inDot) => {
         if (insideOutline(px, py, 0, 0) && CELL_PROBES.every(([u, v]) => insideOutline(px, py, u * extent, v * extent)))
@@ -450,7 +450,7 @@ function computeDots(density, w, h, opts) {
             const margin = reachEdges ? half * Math.SQRT2 : 0;
             if (px < -margin || px > w + margin || py < -margin || py > h + margin)
                 continue;
-            // Pixel centres sit at whole numbers in the downsampled image's own pixels.
+            // Pixel centers sit at whole numbers in the downsampled image's own pixels.
             const sx = (px - factor / 2) / factor, sy = (py - factor / 2) / factor;
             let d = sampleBilinear(blurred, small.w, small.h, sx, sy);
             if (mask) {
@@ -524,7 +524,7 @@ const LINE_SAMPLES_PER_CELL = 4;
 
 // Line and Circular screens, as computeDots for dots: the lines of a line screen, or the rings of a
 // circular one, in pixels of the density image. The lines run along the screen angle, one cell
-// apart, on the same rows as the dots; the rings are centred on the image, one cell apart. Each
+// apart, on the same rows as the dots; the rings are centered on the image, one cell apart. Each
 // line is as wide as the share of its band the ink calls for, so full ink is a whole cell wide, the
 // lines meet, and dark areas print solid. A line breaks where the ink is white, tapering to a point,
 // and ends square at the art's edge. `minRadius` is the minimum width as a share of a cell.

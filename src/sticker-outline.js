@@ -8,12 +8,12 @@ https://github.com/datatimp/affinity-scripts
 SPDX-License-Identifier: AGPL-3.0-or-later
 
 Select the artwork (any number of objects or groups) and run the script. A dialog sets the
-offset, the colour and whether holes are filled, with a live preview; OK groups the artwork with one curve object named "Sticker outline" at
+offset, the color and whether holes are filled, with a live preview; OK groups the artwork with one curve object named "Sticker outline" at
 the bottom of the group, in one undo step. The artwork itself is not changed. Only the selection is
 outlined; nothing else in the document is looked at or changed.
 
 What counts as artwork: every filled shape, curve and text, and every visible stroke at its full
-width (centre, inside and outside alignment are all honoured). A stroke with a pressure profile,
+width (center, inside and outside alignment are all honoured). A stroke with a pressure profile,
 tapered or drawn with a pen, counts at the width the pressure gives it at each point. Open lines
 with only a stroke count as the stroke. Images and adjustments are skipped.
 
@@ -288,13 +288,13 @@ function collectArt(node, out) {
     if (ci) {
         const ppc = ci.polyPolyCurves;
         const toSpread = node.baseToSpreadTransform;
-        // A fill or stroke can be set but have no colour (fill type None), and then it doesn't
+        // A fill or stroke can be set but have no color (fill type None), and then it doesn't
         // show. Text keeps its fill on its glyphs, so the text node itself reports none.
         const shows = (descriptor) => String(descriptor?.fill?.fillType ?? "None") != "None";
         const filled = node.isTextNode === true || (node.hasBrushFill === true && shows(node.brushFillDescriptor));
         let strokeReach = 0;
         if (node.hasPenFill && shows(node.penFillDescriptor) && node.lineWeight > 0) {
-            // StrokeAlignment: centre reaches half the weight out, outside the whole weight,
+            // StrokeAlignment: center reaches half the weight out, outside the whole weight,
             // inside none.
             const align = String(node.strokeAlignment);
             strokeReach = /outside/i.test(align) ? node.lineWeight : /inside/i.test(align) ? 0 : node.lineWeight / 2;
@@ -451,7 +451,7 @@ function stickerPieces(art, offset, fillHoles, grain = 0) {
             const sides = closedFill ? [fillSigns[ci] * r] : [r, -r];
             // A circle rounds each corner. Along smooth runs the bands meet edge to edge and need
             // none, but one every half radius or so is kept as cover. Circles much closer than
-            // that overlap at such shallow angles that Add can fail on them (the tight centre of
+            // that overlap at such shallow angles that Add can fail on them (the tight center of
             // a spiral did).
             let last = null, lastDir = null, lastCircle = null;
             const step = Math.max(r, grain, 1);
@@ -487,7 +487,7 @@ const MAX_PIECES = 5000;
 
 // The most pieces the live preview joins with Add. Add freezes Affinity while it runs, and the
 // preview runs on every change in the dialog, so past this the preview shows the pieces unjoined
-// instead: in one colour they look the same, apart from faint seams and gaps Fill holes would
+// instead: in one color they look the same, apart from faint seams and gaps Fill holes would
 // close. OK still joins them all. About 1,200 pieces join in 1.5 s.
 const MAX_PREVIEW_JOIN = 1500;
 
@@ -513,8 +513,8 @@ function cappedPieces(art, offset, fillHoles) {
 // stroke at its full width (Add itself would leave strokes out). Made once per run: it doesn't
 // depend on the offset, so the preview offsets this one shape instead of all of the artwork,
 // whose inside edges (where shapes overlap, or one sits on another) would only add pieces.
-function solidShape(doc, art, target, colour) {
-    return joinPieces(doc, cappedPieces(art, 0, false), target, colour);
+function solidShape(doc, art, target, color) {
+    return joinPieces(doc, cappedPieces(art, 0, false), target, color);
 }
 
 // What gets offset: the solid shape when there is one, else all of the artwork.
@@ -527,7 +527,7 @@ function outlineSource(art, solid) {
 // work a hair either side of it, so on OK a failed join is tried again at offsets a few
 // hundredths of a pixel away, far too little to see, until JOIN_BUDGET_MS has passed. With
 // `preview`, there is one try, and none past MAX_PREVIEW_JOIN pieces, so the dialog never stalls.
-function stickerOutline(doc, art, solid, target, offset, colour, fillHoles, preview = false) {
+function stickerOutline(doc, art, solid, target, offset, color, fillHoles, preview = false) {
     if (solid && offset <= 0)
         return finished(solid, fillHoles);
     const source = outlineSource(art, solid);
@@ -540,7 +540,7 @@ function stickerOutline(doc, art, solid, target, offset, colour, fillHoles, prev
         const pieces = cappedPieces(source, Math.max(0.01, offset + nudge), false);
         if (preview && pieces.length > MAX_PREVIEW_JOIN)
             return null;
-        const joined = joinPieces(doc, pieces, target, colour);
+        const joined = joinPieces(doc, pieces, target, color);
         if (joined)
             return finished(joined, fillHoles);
     }
@@ -566,7 +566,7 @@ function finished(poly, fillHoles) {
 // command selects the artwork again so the joined curve isn't selected either. Then the history
 // is undone back to where it stood, however many steps that took: the document ends as it
 // started, and no piece is left behind.
-function joinPieces(doc, pieces, target, colour) {
+function joinPieces(doc, pieces, target, color) {
     const { PolyCurve } = require('/geometry.js');
     const { CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { Selection } = require('/selections.js');
@@ -587,7 +587,7 @@ function joinPieces(doc, pieces, target, colour) {
     const start = history.position;
     let outline = null;
     try {
-        doc.executeCommand(addPiecesCommand(pieces, target, colour), false);
+        doc.executeCommand(addPiecesCommand(pieces, target, color), false);
         const added = behind();
         if (added.kids.length == count + pieces.length && added.at >= pieces.length) {
             const nodes = added.kids.slice(added.at - pieces.length, added.at);
@@ -626,9 +626,9 @@ function isSpeck(curve) {
     return Math.max(...xs) - Math.min(...xs) < 1 && Math.max(...ys) - Math.min(...ys) < 1;
 }
 
-// The command that adds `polys` behind `target` as curve objects in one colour, without
+// The command that adds `polys` behind `target` as curve objects in one color, without
 // selecting them.
-function addPiecesCommand(polys, target, colour) {
+function addPiecesCommand(polys, target, color) {
     const { BlendMode } = require('affinity:common');
     const { AddChildNodesCommandBuilder } = require('/commands.js');
     const { InsertionMode } = require('/document.js');
@@ -636,7 +636,7 @@ function addPiecesCommand(polys, target, colour) {
     const { LineStyleDescriptor } = require('/linestyle.js');
     const { PolyCurveNodeDefinition } = require('/nodes.js');
 
-    const fill = FillDescriptor.createSolid(colour, BlendMode.Normal);
+    const fill = FillDescriptor.createSolid(color, BlendMode.Normal);
     const none = FillDescriptor.createNone();
     const noLine = LineStyleDescriptor.createDefault(0);
     const builder = AddChildNodesCommandBuilder.create();
@@ -715,11 +715,11 @@ function main() {
     const offset = shape.addUnitValueEditor("Offset", UnitType.Pixel, doc.units, Math.max(1, Math.round(size / 25)), 0)
         .setNoMaxValue();
     const holes = shape.addSwitch("Fill holes", false);
-    const look = col.addGroup("Colour");
-    const colour = look.addColourPicker("Colour", RGBA8(255, 255, 255, 255));
+    const look = col.addGroup("Color");
+    const color = look.addColourPicker("Color", RGBA8(255, 255, 255, 255));
     dlg.initialWidth = 340;
 
-    const fill = () => colour.value ?? RGBA8(255, 255, 255, 255);
+    const fill = () => color.value ?? RGBA8(255, 255, 255, 255);
     // The artwork joined into one solid shape, once: every outline is offset from it. If Add
     // can't join the artwork, each outline is offset from all of the artwork instead.
     const solid = solidShape(doc, art, target, fill());
@@ -749,9 +749,9 @@ function main() {
         alert("Affinity could not join the outline's pieces. Try a slightly different offset.");
 }
 
-// The command that groups `nodes` and adds `poly` (named NAME, in `colour`) as the bottom of
+// The command that groups `nodes` and adds `poly` (named NAME, in `color`) as the bottom of
 // the new group, in one undo step. The group stays selected.
-function groupedCommand(doc, poly, nodes, colour) {
+function groupedCommand(doc, poly, nodes, color) {
     const { BlendMode } = require('affinity:common');
     const { AddChildNodesCommandBuilder, CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
     const { InsertionMode } = require('/document.js');
@@ -761,7 +761,7 @@ function groupedCommand(doc, poly, nodes, colour) {
     const { Selection } = require('/selections.js');
 
     const none = FillDescriptor.createNone();
-    const def = PolyCurveNodeDefinition.create(poly, FillDescriptor.createSolid(colour, BlendMode.Normal), none,
+    const def = PolyCurveNodeDefinition.create(poly, FillDescriptor.createSolid(color, BlendMode.Normal), none,
         LineStyleDescriptor.createDefault(0), none);
     def.userDescription = NAME;
     // With no target, nodes go into the selected container, which is the new group. Its
